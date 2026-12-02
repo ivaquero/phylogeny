@@ -1,0 +1,2037 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>系统发育树 · 从 Excel 重绘核对</title>
+  <style>
+    :root {
+      --paper: #f4f6f5;
+      --panel: #fbfcfb;
+      --panel-2: #eef2f0;
+      --ink: #15211e;
+      --ink-2: #3c4a46;
+      --muted: #5e6c67;
+      --line: #d7dedb;
+      --line-soft: #e6ebe9;
+      --accent: #0d5f4d;
+      --accent-2: #2c7d66;
+      --accent-soft: #e2eeea;
+      --warn: #8a5310;
+      --warn-soft: #f6ecdb;
+      --ok: #1c6a4e;
+      --danger: #9b2c2c;
+      --shadow: 0 10px 30px rgba(18, 32, 28, .12);
+      --r: 4px;
+    }
+
+    * {
+      box-sizing: border-box
+    }
+
+    [hidden] {
+      display: none !important
+    }
+
+    html,
+    body {
+      height: 100%
+    }
+
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 14px/1.55 "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      overflow: hidden;
+    }
+
+    button {
+      font: inherit;
+      color: inherit
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      height: 58px;
+      padding: 0 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      min-width: 0
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-family: Georgia, "Songti SC", "Source Han Serif SC", serif;
+      font-size: 19px;
+      font-weight: 600;
+      letter-spacing: .01em;
+      white-space: nowrap;
+    }
+
+    .brand span {
+      color: var(--muted);
+      font-size: 12px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      white-space: nowrap
+    }
+
+    .topbar .spacer {
+      flex: 1
+    }
+
+    .gen {
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 28px;
+      padding: 0 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--panel-2);
+      font-size: 12px;
+      color: var(--ink-2);
+      white-space: nowrap;
+    }
+
+    .status-chip .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ok)
+    }
+
+    .app {
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 266px minmax(0, 1fr) 318px;
+    }
+
+    .rail {
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border-right: 1px solid var(--line);
+    }
+
+    .rail-head {
+      padding: 16px 16px 10px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .rail-head h2 {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: .1em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .rail-head em {
+      font-style: normal;
+      font-size: 12px;
+      color: var(--muted)
+    }
+
+    .search {
+      padding: 0 12px 10px
+    }
+
+    .search input {
+      width: 100%;
+      height: 34px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      background: var(--paper);
+      color: var(--ink);
+      font-size: 13px;
+    }
+
+    .search input::placeholder {
+      color: #93a19d
+    }
+
+    .search-meta {
+      padding: 0 14px 6px;
+      font-size: 11.5px;
+      color: var(--muted);
+      min-height: 18px
+    }
+
+    .filelist {
+      list-style: none;
+      margin: 0;
+      padding: 0 8px 8px;
+      overflow: auto;
+      min-height: 0;
+      flex: 0 1 auto
+    }
+
+    .filelist button {
+      width: 100%;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 4px 10px;
+      align-items: baseline;
+      text-align: left;
+      padding: 9px 10px;
+      border: 0;
+      border-radius: var(--r);
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .filelist button:hover {
+      background: var(--panel-2)
+    }
+
+    .filelist button[aria-current="true"] {
+      background: var(--accent-soft)
+    }
+
+    .filelist .fname {
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis
+    }
+
+    .filelist button[aria-current="true"] .fname {
+      color: var(--accent)
+    }
+
+    .filelist .fcount {
+      font-size: 11.5px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums
+    }
+
+    .filelist .fsub {
+      grid-column: 1/-1;
+      font-size: 11.5px;
+      color: var(--muted);
+      display: flex;
+      gap: 8px;
+      align-items: center
+    }
+
+    .filelist .fsub .flag {
+      color: var(--warn)
+    }
+
+    .filelist .fsub .ok {
+      color: var(--ok)
+    }
+
+    .results {
+      list-style: none;
+      margin: 0;
+      padding: 0 8px 12px;
+      overflow: auto;
+      max-height: 34vh;
+      border-top: 1px solid var(--line-soft)
+    }
+
+    .results li {
+      margin-top: 2px
+    }
+
+    .results button {
+      width: 100%;
+      display: block;
+      text-align: left;
+      padding: 7px 10px;
+      border: 0;
+      border-radius: var(--r);
+      background: transparent;
+      cursor: pointer;
+      font-size: 12.5px;
+      line-height: 1.35;
+    }
+
+    .results button:hover {
+      background: var(--panel-2)
+    }
+
+    .results b {
+      font-weight: 600
+    }
+
+    .results span {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis
+    }
+
+    .rail-note {
+      margin-top: auto;
+      padding: 12px 16px 14px;
+      border-top: 1px solid var(--line-soft);
+      color: var(--muted);
+      font-size: 11.5px;
+      line-height: 1.5;
+    }
+
+    .main {
+      min-width: 0;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      flex-direction: column
+    }
+
+    .main-scroll {
+      min-height: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column
+    }
+
+    .treeview {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column
+    }
+
+    .tree-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 14px;
+      padding: 16px 20px 12px;
+      border-bottom: 1px solid var(--line-soft);
+      background: var(--paper);
+    }
+
+    .tree-title {
+      min-width: 0;
+      margin-right: auto
+    }
+
+    .tree-title h2 {
+      margin: 0;
+      font-family: Georgia, "Songti SC", "Source Han Serif SC", serif;
+      font-size: 22px;
+      font-weight: 600;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tree-title p {
+      margin: 3px 0 0;
+      color: var(--muted);
+      font-size: 12.5px
+    }
+
+    .tree-title p b {
+      color: var(--ink-2);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums
+    }
+
+    .tools {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px
+    }
+
+    .btn {
+      height: 30px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 3px;
+      background: var(--panel);
+      color: var(--ink-2);
+      font-size: 12.5px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      background: var(--accent-soft);
+      border-color: #bcd3cc;
+      color: var(--ink)
+    }
+
+    .btn[aria-pressed="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff
+    }
+
+    .btn.ghost {
+      border-color: transparent;
+      background: transparent
+    }
+
+    .btn.ghost:hover {
+      background: var(--panel-2)
+    }
+
+    .canvas-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      background: var(--paper);
+      overflow: hidden
+    }
+
+    #treeCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none
+    }
+
+    #treeCanvas.dragging {
+      cursor: grabbing
+    }
+
+    .canvas-foot {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 12px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      pointer-events: none;
+      color: var(--muted);
+      font-size: 11.5px;
+    }
+
+    .legend {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      flex-wrap: wrap;
+      background: rgba(244, 246, 245, .86);
+      padding: 3px 6px;
+      border-radius: 3px
+    }
+
+    .legend i {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      margin-right: 5px;
+      vertical-align: 0
+    }
+
+    .legend i.hollow {
+      background: transparent;
+      border: 1px solid var(--muted)
+    }
+
+    .zoomval {
+      font-variant-numeric: tabular-nums;
+      letter-spacing: .02em;
+      background: rgba(244, 246, 245, .86);
+      padding: 3px 6px;
+      border-radius: 3px
+    }
+
+    .empty {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      gap: 8px;
+      text-align: center;
+      padding: 32px;
+      color: var(--muted);
+      background: var(--paper);
+    }
+
+    .empty h3 {
+      font-family: Georgia, "Songti SC", serif;
+      font-size: 20px;
+      color: var(--ink);
+      margin: 0
+    }
+
+    .empty p {
+      margin: 0;
+      max-width: 44ch;
+      font-size: 13px
+    }
+
+    .loadstate {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      padding: 9px 16px;
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      background: var(--panel);
+      box-shadow: var(--shadow);
+      font-size: 12.5px;
+      color: var(--ink-2);
+      z-index: 2;
+    }
+
+    .inspector {
+      min-height: 0;
+      overflow: auto;
+      background: var(--panel);
+      border-left: 1px solid var(--line);
+      padding: 18px 18px 22px;
+    }
+
+    .inspector h2 {
+      margin: 0 0 2px;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .inspector .empty-note {
+      color: var(--muted);
+      font-size: 12.5px;
+      line-height: 1.6;
+      margin-top: 10px
+    }
+
+    .insp-name {
+      margin: 8px 0 2px;
+      font-family: Georgia, "Songti SC", "Source Han Serif SC", serif;
+      font-size: 23px;
+      line-height: 1.22;
+      overflow-wrap: anywhere;
+    }
+
+    .insp-other {
+      color: var(--muted);
+      font-size: 13px;
+      overflow-wrap: anywhere
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 12px 0 16px
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      padding: 0 8px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      font-size: 11.5px;
+      color: var(--ink-2);
+      background: var(--paper);
+    }
+
+    .chip.warn {
+      border-color: #e3cda8;
+      background: var(--warn-soft);
+      color: var(--warn)
+    }
+
+    .chip.ok {
+      border-color: #bcd8cb;
+      background: #e8f2ed;
+      color: var(--ok)
+    }
+
+    .sect {
+      margin: 0 0 18px
+    }
+
+    .sect h3 {
+      margin: 0 0 7px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .09em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .path {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 2px 4px;
+      font-size: 12.5px;
+      line-height: 1.5
+    }
+
+    .path button {
+      border: 0;
+      background: transparent;
+      padding: 1px 2px;
+      border-radius: 2px;
+      color: var(--accent);
+      cursor: pointer;
+      font-size: 12.5px;
+      text-align: left;
+    }
+
+    .path button:hover {
+      background: var(--accent-soft)
+    }
+
+    .path .sep {
+      color: #a9b5b1
+    }
+
+    .path .cur {
+      color: var(--ink);
+      font-weight: 600
+    }
+
+    .kv {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 5px 12px;
+      font-size: 12.5px
+    }
+
+    .kv dt {
+      color: var(--muted)
+    }
+
+    .kv dd {
+      margin: 0;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere
+    }
+
+    .swatch {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border: 1px solid rgba(0, 0, 0, .18);
+      border-radius: 2px;
+      vertical-align: -2px;
+      margin-right: 6px
+    }
+
+    .childlist {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px
+    }
+
+    .childlist button {
+      width: 100%;
+      text-align: left;
+      border: 0;
+      background: transparent;
+      border-radius: 2px;
+      padding: 3px 4px;
+      font-size: 12.5px;
+      cursor: pointer;
+      color: var(--ink-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .childlist button:hover {
+      background: var(--accent-soft);
+      color: var(--accent)
+    }
+
+    .muted {
+      color: var(--muted)
+    }
+
+    .mono {
+      font-family: "Cascadia Mono", Consolas, "SF Mono", monospace;
+      font-size: 11.5px
+    }
+
+    .check {
+      display: none;
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 22px 24px 40px
+    }
+
+    .check.on {
+      display: block
+    }
+
+    .treeview.off {
+      display: none
+    }
+
+    .check-lead {
+      max-width: 70ch
+    }
+
+    .check-lead h2 {
+      margin: 0 0 6px;
+      font-family: Georgia, "Songti SC", serif;
+      font-size: 24px;
+      font-weight: 600;
+    }
+
+    .check-lead p {
+      margin: 0 0 18px;
+      color: var(--ink-2);
+      font-size: 13.5px
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin: 0 0 20px
+    }
+
+    .card {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      padding: 12px 14px;
+      border-radius: var(--r)
+    }
+
+    .card b {
+      display: block;
+      font-size: 24px;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      font-family: Georgia, serif;
+      font-weight: 600
+    }
+
+    .card span {
+      display: block;
+      margin-top: 4px;
+      font-size: 11.5px;
+      color: var(--muted);
+      letter-spacing: .02em
+    }
+
+    .table-wrap {
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      overflow: auto;
+      background: var(--panel)
+    }
+
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      min-width: 860px;
+      font-size: 12.5px
+    }
+
+    th,
+    td {
+      padding: 9px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--line-soft);
+      white-space: nowrap
+    }
+
+    th {
+      font-size: 10.5px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-weight: 600;
+      background: var(--panel-2);
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+
+    td.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums
+    }
+
+    tbody tr:hover {
+      background: var(--paper)
+    }
+
+    tbody tr:last-child td {
+      border-bottom: 0
+    }
+
+    .filelink {
+      border: 0;
+      background: transparent;
+      padding: 0;
+      color: var(--accent);
+      cursor: pointer;
+      font-weight: 600
+    }
+
+    .filelink:hover {
+      text-decoration: underline
+    }
+
+    .verdict {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px
+    }
+
+    .verdict i {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ok)
+    }
+
+    .verdict.warn {
+      color: var(--warn)
+    }
+
+    .verdict.warn i {
+      background: var(--warn)
+    }
+
+    .notes {
+      margin-top: 22px;
+      display: grid;
+      gap: 12px;
+      max-width: 88ch
+    }
+
+    .note {
+      border-left: 2px solid var(--line);
+      padding: 2px 0 2px 14px
+    }
+
+    .note h3 {
+      margin: 0 0 3px;
+      font-size: 13px;
+      font-weight: 600
+    }
+
+    .note p {
+      margin: 0;
+      color: var(--ink-2);
+      font-size: 12.5px
+    }
+
+    .note.warn {
+      border-color: #d9b57f
+    }
+
+    .note.ok {
+      border-color: #9cc4b2
+    }
+
+    .insp-close {
+      display: none
+    }
+
+    .scrim {
+      display: none
+    }
+
+    @media (max-width:1180px) {
+      .app {
+        grid-template-columns: 240px minmax(0, 1fr)
+      }
+
+      .inspector {
+        position: fixed;
+        top: 58px;
+        right: 0;
+        bottom: 0;
+        width: min(340px, 86vw);
+        z-index: 30;
+        border-left: 1px solid var(--line);
+        box-shadow: var(--shadow);
+        transform: translateX(102%);
+        transition: transform .2s ease-out;
+      }
+
+      .inspector.open {
+        transform: translateX(0)
+      }
+
+      .insp-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        width: 30px;
+        height: 30px;
+        border: 1px solid var(--line);
+        border-radius: 3px;
+        background: var(--panel);
+        cursor: pointer;
+      }
+
+      .scrim.show {
+        display: block;
+        position: fixed;
+        inset: 58px 0 0 0;
+        background: rgba(15, 25, 22, .22);
+        z-index: 20
+      }
+    }
+
+    @media (max-width:860px) {
+      body {
+        display: block;
+        overflow: auto;
+        height: auto;
+        min-height: 100%
+      }
+
+      .topbar {
+        height: auto;
+        min-height: 56px;
+        flex-wrap: wrap;
+        padding: 10px 14px;
+        gap: 8px 14px
+      }
+
+      .gen {
+        display: none
+      }
+
+      .app {
+        display: block
+      }
+
+      .rail {
+        border-right: 0;
+        border-bottom: 1px solid var(--line)
+      }
+
+      .filelist {
+        display: flex;
+        overflow-x: auto;
+        padding: 0 10px 10px;
+        gap: 4px
+      }
+
+      .filelist li {
+        flex: 0 0 auto
+      }
+
+      .filelist button {
+        width: auto;
+        min-width: 132px;
+        grid-template-columns: 1fr auto
+      }
+
+      .results {
+        max-height: 30vh
+      }
+
+      .main {
+        height: auto
+      }
+
+      .tree-head {
+        padding: 14px 14px 10px
+      }
+
+      .tree-title h2 {
+        font-size: 19px
+      }
+
+      .canvas-wrap {
+        height: 58vh;
+        min-height: 360px;
+        flex: none
+      }
+
+      .canvas-foot {
+        left: 12px;
+        right: 12px;
+        font-size: 11px
+      }
+
+      .legend {
+        gap: 10px
+      }
+
+      .check {
+        padding: 16px 14px 32px
+      }
+
+      .cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr))
+      }
+
+      .inspector {
+        top: 0;
+        bottom: 0
+      }
+
+      .scrim.show {
+        inset: 0
+      }
+    }
+
+    @media (prefers-reduced-motion:reduce) {
+      * {
+        transition: none !important;
+        animation: none !important
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>系统发育树</h1>
+      <span>Excel 重绘核对</span>
+    </div>
+    <div class="spacer"></div>
+    <div class="gen" id="genAt">数据载入中</div>
+    <div class="status-chip"><i class="dot"></i><span id="statusText">8 份导图</span></div>
+  </header>
+
+  <div class="app">
+    <aside class="rail" aria-label="文件与搜索">
+      <div class="rail-head">
+        <h2>亿图导图</h2><em id="fileCount">8 份</em>
+      </div>
+      <div class="search">
+        <label for="q" class="muted" style="font-size:11.5px;display:block;margin-bottom:5px">搜索节点名称</label>
+        <input id="q" type="search" placeholder="如 Mammalia、膜翅目" autocomplete="off">
+      </div>
+      <div class="search-meta" id="searchMeta"></div>
+      <ul class="filelist" id="fileList"></ul>
+      <ul class="results" id="results" aria-label="搜索结果" hidden></ul>
+      <div class="rail-note">
+        视图由 8 份 Excel 的 <span class="mono">node / relation / layout</span> 表重绘。
+        点击节点查看详情，展开后可与源图对照。
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="treeview" id="treeView">
+        <div class="tree-head">
+          <div class="tree-title">
+            <h2 id="treeName">—</h2>
+            <p id="treeMeta">节点、关系与深度</p>
+          </div>
+          <div class="tools">
+            <button class="btn" id="btnExpand" type="button">展开三层</button>
+            <button class="btn" id="btnAll" type="button">全部展开</button>
+            <button class="btn" id="btnCollapse" type="button">只看主干</button>
+            <button class="btn" id="btnCoord" type="button" aria-pressed="false">原始坐标</button>
+            <button class="btn ghost" id="btnFit" type="button">适应窗口</button>
+          </div>
+        </div>
+        <div class="canvas-wrap" id="canvasWrap">
+          <canvas id="treeCanvas" role="img" aria-label="树状图"></canvas>
+          <div class="empty" id="emptyState" hidden>
+            <h3>没有可绘制的数据</h3>
+            <p id="emptyText">请确认 data/manifest.js 与 trees.html 在同一目录。</p>
+          </div>
+          <div class="loadstate" id="loadState" hidden>正在载入树数据…</div>
+          <div class="canvas-foot">
+            <div class="legend">
+              <span><i></i>节点</span>
+              <span><i class="hollow"></i>无文字</span>
+              <span>点击标签选中 · 点 +n 展开</span>
+            </div>
+            <div class="zoomval" id="zoomVal">100%</div>
+          </div>
+        </div>
+      </div>
+
+      <section class="check" id="checkView" aria-label="核对表">
+        <div class="check-lead">
+          <h2>结构核对</h2>
+          <p>每份导图从 Excel 读回节点、父子关系与坐标，再重绘成树。核对项是：唯一根、无环、边数等于节点数减一、每个节点都能落到树上。</p>
+        </div>
+        <div class="cards" id="cards"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">文件</th>
+                <th scope="col">节点</th>
+                <th scope="col">关系</th>
+                <th scope="col">根</th>
+                <th scope="col">环</th>
+                <th scope="col">深度</th>
+                <th scope="col">无文本</th>
+                <th scope="col">推断端点</th>
+                <th scope="col">未连线</th>
+                <th scope="col">结论</th>
+              </tr>
+            </thead>
+            <tbody id="checkBody"></tbody>
+          </table>
+        </div>
+        <div class="notes" id="notes"></div>
+      </section>
+    </main>
+
+    <aside class="inspector" id="inspector" aria-label="节点详情">
+      <button class="insp-close" id="inspClose" type="button" aria-label="关闭详情">×</button>
+      <h2>节点详情</h2>
+      <div id="inspBody">
+        <p class="empty-note">在画布上点一个节点，这里会显示它在 Excel 里的名称、父节点、层级、坐标和核对标记。</p>
+      </div>
+    </aside>
+  </div>
+  <div class="scrim" id="scrim"></div>
+
+  <script src="data/manifest.js"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      var MANIFEST = window.TREE_MANIFEST;
+      var hasData = !!(MANIFEST && MANIFEST.trees && MANIFEST.trees.length);
+      var DATA = { generatedAt: hasData ? MANIFEST.generatedAt : "", trees: [] };
+      if (hasData) {
+        DATA.trees = MANIFEST.trees.map(function (m) {
+          var t = {};
+          for (var k in m) { if (Object.prototype.hasOwnProperty.call(m, k)) t[k] = m[k]; }
+          t._ready = false;
+          t._loading = false;
+          t._cbs = [];
+          return t;
+        });
+      }
+
+      var els = {
+        genAt: document.getElementById("genAt"),
+        statusText: document.getElementById("statusText"),
+        fileCount: document.getElementById("fileCount"),
+        fileList: document.getElementById("fileList"),
+        q: document.getElementById("q"),
+        searchMeta: document.getElementById("searchMeta"),
+        results: document.getElementById("results"),
+        treeName: document.getElementById("treeName"),
+        treeMeta: document.getElementById("treeMeta"),
+        canvas: document.getElementById("treeCanvas"),
+        wrap: document.getElementById("canvasWrap"),
+        empty: document.getElementById("emptyState"),
+        emptyText: document.getElementById("emptyText"),
+        loadState: document.getElementById("loadState"),
+        zoom: document.getElementById("zoomVal"),
+        treeView: document.getElementById("treeView"),
+        checkView: document.getElementById("checkView"),
+        cards: document.getElementById("cards"),
+        checkBody: document.getElementById("checkBody"),
+        notes: document.getElementById("notes"),
+        insp: document.getElementById("inspector"),
+        inspBody: document.getElementById("inspBody"),
+        inspClose: document.getElementById("inspClose"),
+        scrim: document.getElementById("scrim")
+      };
+
+      var ctx = els.canvas.getContext("2d");
+      var state = {
+        idx: 0,
+        collapsed: new Set(),
+        selected: null,
+        hover: null,
+        query: "",
+        matches: [],
+        coord: false,
+        view: { x: 0, y: 0, k: 1 },
+        dragging: false,
+        moved: false,
+        layout: null
+      };
+      var NARROW = function () { return window.matchMedia("(max-width:1180px)").matches; };
+
+      if (!hasData) {
+        els.genAt.textContent = "未载入数据";
+        els.statusText.textContent = "缺少数据文件";
+        els.empty.hidden = false;
+        els.emptyText.textContent = "没有找到 window.TREE_MANIFEST。请把 trees.html 和 data/manifest.js 放在同一目录，或先运行转换程序生成数据。";
+        return;
+      }
+      els.empty.hidden = true;
+
+      var DEPTH_COLORS = ["#0d5f4d", "#226e58", "#3f866f", "#6ba18c", "#8fb6a6"];
+
+      function stripPrefix(name) { return name.replace(/^/, ""); }
+
+      function prep(tree) {
+        var store = window.OD_TREE_DATA || {};
+        var raw = store[tree.key];
+        if (!raw || !raw.n || !raw.n.length) return false;
+        var rows = raw.n;
+        var nodes = rows.map(function (r) {
+          var name = r[1] || "";
+          return {
+            id: String(r[0]),
+            name: name,
+            other: r[2] || "",
+            x: r[4] || 0, y: r[5] || 0, w: r[6] || 0, h: r[7] || 0,
+            fill: r[8] || "",
+            review: name ? 0 : 1,
+            reason: name ? "" : "源图为空白主题，没有文字",
+            depth: 0, children: 0,
+            _kids: [], _parent: null, _label: null, _labelW: 0, _badge: null
+          };
+        });
+        var map = new Map();
+        nodes.forEach(function (n) { map.set(n.id, n); });
+        nodes.forEach(function (n, i) {
+          var pi = rows[i][3];
+          if (typeof pi === "number" && pi >= 0 && nodes[pi]) {
+            n._parent = nodes[pi];
+            n._parent._kids.push(n);
+          }
+        });
+        nodes.forEach(function (n) {
+          n._kids.sort(function (a, b) { return (a.y - b.y) || a.name.localeCompare(b.name); });
+        });
+        var roots = nodes.filter(function (n) { return !n._parent; });
+        function walk(n, d) {
+          n.depth = d;
+          n.children = n._kids.length;
+          n._kids.forEach(function (k) { walk(k, d + 1); });
+        }
+        roots.forEach(function (r) { walk(r, 0); });
+        tree.nodes = nodes;
+        tree._map = map;
+        tree._roots = roots;
+        tree._ready = true;
+        return true;
+      }
+
+      function current() { return DATA.trees[state.idx]; }
+
+      function baseCollapsed(tree) {
+        var s = new Set();
+        tree.nodes.forEach(function (n) {
+          if (n.children > 0 && n.depth >= 2) s.add(n.id);
+        });
+        return s;
+      }
+
+      function fam() {
+        var t = current();
+        return (t && t._ready) ? t : null;
+      }
+
+      function ensureTree(i, cb) {
+        var t = DATA.trees[i];
+        if (!t) { cb("索引超出范围"); return; }
+        if (t._ready) { cb(null); return; }
+        if (t._loading) { t._cbs.push(cb); return; }
+        t._loading = true;
+        t._cbs = [cb];
+        var script = document.createElement("script");
+        script.async = true;
+        script.src = t.data;
+        script.onload = function () {
+          t._loading = false;
+          var ok = prep(t);
+          var cbs = t._cbs;
+          t._cbs = [];
+          cbs.forEach(function (f) { f(ok ? null : "数据文件里没有该树的内容"); });
+        };
+        script.onerror = function () {
+          t._loading = false;
+          var cbs = t._cbs;
+          t._cbs = [];
+          cbs.forEach(function (f) { f("找不到 " + t.data); });
+        };
+        document.head.appendChild(script);
+      }
+
+      function setLoading(on) {
+        els.loadState.hidden = !on;
+        if (on) { els.empty.hidden = true; }
+      }
+
+      function layoutTidy(tree) {
+        var rowH = 26, colW = 208;
+        var cursor = 0;
+        var vis = [];
+        var pos = new Map();
+
+        function walk(n, d) {
+          var kids = state.collapsed.has(n.id) ? [] : n._kids;
+          var y;
+          if (kids.length === 0) {
+            y = cursor;
+            cursor += rowH;
+          } else {
+            var first = null, last = null;
+            kids.forEach(function (k) {
+              var yy = walk(k, d + 1);
+              if (first === null) first = yy;
+              last = yy;
+            });
+            y = (first + last) / 2;
+          }
+          var p = { x: d * colW, y: y };
+          n._pd = d;
+          pos.set(n.id, p);
+          vis.push(n);
+          return y;
+        }
+        tree._roots.forEach(function (r) { walk(r, 0); });
+
+        var links = [];
+        vis.forEach(function (n) {
+          if (state.collapsed.has(n.id)) return;
+          n._kids.forEach(function (k) {
+            if (pos.has(k.id)) links.push([n, k]);
+          });
+        });
+
+        var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        vis.forEach(function (n) {
+          var p = pos.get(n.id);
+          n._px = p.x;
+          n._py = p.y;
+          minX = Math.min(minX, p.x);
+          maxX = Math.max(maxX, p.x);
+          minY = Math.min(minY, p.y);
+          maxY = Math.max(maxY, p.y);
+        });
+        return { vis: vis, links: links, bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY }, view: "tidy" };
+      }
+
+      function layoutCoords(tree) {
+        var vis = tree.nodes;
+        var links = [];
+        var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        vis.forEach(function (n) {
+          n._px = n.x;
+          n._py = n.y;
+          n._pd = n.depth || 0;
+          minX = Math.min(minX, n.x);
+          maxX = Math.max(maxX, n.x + (n.w || 40));
+          minY = Math.min(minY, n.y);
+          maxY = Math.max(maxY, n.y + (n.h || 16));
+        });
+        tree.nodes.forEach(function (n) {
+          if (n._parent) links.push([n._parent, n]);
+        });
+        return { vis: vis, links: links, bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY }, view: "coord" };
+      }
+
+      function layout() {
+        var tree = fam();
+        state.layout = state.coord ? layoutCoords(tree) : layoutTidy(tree);
+        measureLabels(state.layout.vis);
+        return state.layout;
+      }
+
+      function measureLabels(vis) {
+        ctx.save();
+        ctx.font = "12px 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
+        vis.forEach(function (n) {
+          var text = n.name || "";
+          if (!text) { n._label = ""; n._labelW = 0; return; }
+          var max = 168;
+          if (ctx.measureText(text).width <= max) {
+            n._label = text;
+          } else {
+            var cut = text;
+            while (cut.length > 1 && ctx.measureText(cut + "…").width > max) cut = cut.slice(0, -1);
+            n._label = cut + "…";
+          }
+          n._labelW = ctx.measureText(n._label).width;
+        });
+        ctx.restore();
+      }
+
+      function canvasSize() {
+        var r = els.canvas.getBoundingClientRect();
+        return { w: Math.max(1, r.width), h: Math.max(1, r.height) };
+      }
+
+      function fitView() {
+        var l = state.layout;
+        if (!l || !l.vis.length) return;
+        var size = canvasSize();
+        var b = l.bounds;
+        var pad = 56;
+        var bw = Math.max(1, b.maxX - b.minX + 190);
+        var bh = Math.max(1, b.maxY - b.minY + 40);
+        var k = Math.min((size.w - pad * 2) / bw, (size.h - pad * 2) / bh);
+        k = Math.max(0.02, Math.min(k, 1.35));
+        state.view.k = k;
+        state.view.x = (size.w - bw * k) / 2 - b.minX * k + 14 * k;
+        state.view.y = (size.h - bh * k) / 2 - b.minY * k + 20 * k;
+        els.zoom.textContent = Math.round(k * 100) + "%";
+        draw();
+      }
+
+      function centerNode(n) {
+        if (!n) return;
+        var size = canvasSize();
+        state.view.x = size.w / 2 - n._px * state.view.k;
+        state.view.y = size.h / 2 - n._py * state.view.k;
+        draw();
+      }
+
+      function resizeCanvas() {
+        var size = canvasSize();
+        var dpr = window.devicePixelRatio || 1;
+        els.canvas.width = Math.round(size.w * dpr);
+        els.canvas.height = Math.round(size.h * dpr);
+        draw();
+      }
+
+      function draw() {
+        var size = canvasSize();
+        var dpr = window.devicePixelRatio || 1;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, size.w, size.h);
+        if (!state.layout) return;
+
+        var v = state.view;
+        ctx.setTransform(dpr * v.k, 0, 0, dpr * v.k, dpr * v.x, dpr * v.y);
+        var l = state.layout;
+        var labelVisible = v.k > 0.45;
+        var selected = state.selected;
+        var hover = state.hover;
+        var matchSet = new Set(state.matches);
+
+        // links
+        ctx.strokeStyle = "rgba(21,33,30,.26)";
+        ctx.lineWidth = 1 / v.k;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        l.links.forEach(function (pair) {
+          var a = pair[0], b = pair[1];
+          if (state.coord) {
+            var ax = a._px + (a.w || 0) / 2, ay = a._py + (a.h || 0) / 2;
+            var bx = b._px + (b.w || 0) / 2, by = b._py + (b.h || 0) / 2;
+            ctx.moveTo(ax, ay);
+            ctx.lineTo(bx, by);
+          } else {
+            var x1 = a._px + 7, y1 = a._py;
+            var x2 = b._px - 7, y2 = b._py;
+            ctx.moveTo(x1, y1);
+            ctx.bezierCurveTo(x1 + 34, y1, x2 - 34, y2, x2, y2);
+          }
+        });
+        ctx.stroke();
+
+        // nodes
+        l.vis.forEach(function (n) {
+          var col = DEPTH_COLORS[Math.min(n._pd || 0, DEPTH_COLORS.length - 1)] || DEPTH_COLORS[2];
+          var isSel = selected && selected.id === n.id;
+          var isHover = hover && hover.id === n.id;
+          var isMatch = matchSet.has(n.id);
+          var r = isSel ? Math.max(5.2, 3.6 / v.k) : Math.max(3.2, 2.4 / v.k);
+
+          if (!n.name) {
+            ctx.beginPath();
+            ctx.arc(n._px, n._py, Math.max(3.4, 2.4 / v.k), 0, Math.PI * 2);
+            ctx.strokeStyle = "rgba(106,120,116,.75)";
+            ctx.lineWidth = 1.1 / v.k;
+            ctx.stroke();
+          } else {
+            ctx.beginPath();
+            ctx.arc(n._px, n._py, r, 0, Math.PI * 2);
+            ctx.fillStyle = col;
+            ctx.fill();
+          }
+
+          if (isMatch) {
+            ctx.beginPath();
+            ctx.arc(n._px, n._py, r + 4.2 / v.k, 0, Math.PI * 2);
+            ctx.strokeStyle = "#b07a24";
+            ctx.lineWidth = 1.6 / v.k;
+            ctx.stroke();
+          }
+          if (isSel) {
+            ctx.beginPath();
+            ctx.arc(n._px, n._py, r + 5.2 / v.k, 0, Math.PI * 2);
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 1.4 / v.k;
+            ctx.stroke();
+          }
+
+          var showLabel = !!n._label && (labelVisible || isSel || isHover || isMatch);
+          if (!n._label && (isSel || isHover)) showLabel = true;
+          if (showLabel) {
+            var labelText = n._label || "未命名";
+            ctx.font = (isSel ? "600 " : "") + "12px 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
+            ctx.textBaseline = "middle";
+            var lw = n._labelW || ctx.measureText(labelText).width;
+            if (isHover || isSel) {
+              ctx.fillStyle = "rgba(226,238,234,.92)";
+              roundRect(n._px + 7, n._py - 10, lw + 12, 20, 3);
+              ctx.fill();
+            }
+            ctx.fillStyle = n.name ? (isSel ? "#0d5f4d" : "#15211e") : "rgba(106,120,116,.9)";
+            if (!n.name) ctx.font = "italic 11.5px 'Segoe UI','PingFang SC',sans-serif";
+            ctx.fillText(labelText, n._px + 12, n._py + 0.5);
+          }
+
+          // expand badge
+          n._badge = null;
+          if (!state.coord && n._kids.length && state.collapsed.has(n.id)) {
+            var bx = n._px + (n._label ? n._labelW : (n.name ? 0 : 4)) + 18;
+            var by = n._py;
+            var txt = "+" + n._kids.length;
+            ctx.font = "10.5px 'Segoe UI','PingFang SC',sans-serif";
+            var tw = ctx.measureText(txt).width;
+            var boxW = tw + 10;
+            if (labelVisible || isSel || isHover) {
+              ctx.fillStyle = "rgba(13,95,77,.1)";
+              roundRect(bx - 2, by - 8, boxW, 16, 3);
+              ctx.fill();
+              ctx.fillStyle = "#0d5f4d";
+              ctx.textBaseline = "middle";
+              ctx.fillText(txt, bx + 3, by + 0.5);
+            }
+            n._badge = { x: bx - 2, y: by - 9, w: boxW, h: 18 };
+          }
+        });
+      }
+
+      function roundRect(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+      }
+
+      function worldPoint(ev) {
+        var rect = els.canvas.getBoundingClientRect();
+        var sx = ev.clientX - rect.left;
+        var sy = ev.clientY - rect.top;
+        return {
+          x: (sx - state.view.x) / state.view.k,
+          y: (sy - state.view.y) / state.view.k,
+          sx: sx, sy: sy
+        };
+      }
+
+      function pick(pt) {
+        var l = state.layout;
+        if (!l) return null;
+        var best = null, bestD = Infinity;
+        for (var i = l.vis.length - 1; i >= 0; i--) {
+          var n = l.vis[i];
+          if (n._badge) {
+            var b = n._badge;
+            if (pt.x >= b.x - 3 && pt.x <= b.x + b.w + 3 && pt.y >= b.y - 3 && pt.y <= b.y + b.h + 3) {
+              return { node: n, badge: true };
+            }
+          }
+          var hit;
+          if (state.coord) {
+            hit = pt.x >= n._px - 4 && pt.x <= n._px + (n.w || 40) + 4 &&
+              pt.y >= n._py - 4 && pt.y <= n._py + (n.h || 16) + 4;
+          } else {
+            var w = n.name ? (n._labelW || 60) : 46;
+            hit = pt.x >= n._px - 10 && pt.x <= n._px + 14 + w &&
+              Math.abs(pt.y - n._py) <= 12;
+          }
+          if (hit) {
+            var d = Math.abs(pt.x - n._px) + Math.abs(pt.y - n._py);
+            if (d < bestD) { bestD = d; best = { node: n, badge: false }; }
+          }
+        }
+        return best;
+      }
+
+      function selectNode(n, opts) {
+        state.selected = n;
+        renderInspector(n);
+        if (!opts || !opts.noCenter) centerNode(n);
+        draw();
+        if (NARROW() && n) openInspector(true);
+      }
+
+      function openInspector(on) {
+        els.insp.classList.toggle("open", !!on);
+        els.scrim.classList.toggle("show", !!on);
+      }
+
+      function renderInspector(n) {
+        if (!n) {
+          els.inspBody.innerHTML = '<p class="empty-note">在画布上点一个节点，这里会显示它在 Excel 里的名称、父节点、层级、坐标和核对标记。</p>';
+          return;
+        }
+        var chain = [];
+        var cur = n;
+        var guard = 0;
+        while (cur && guard++ < 200) {
+          chain.unshift(cur);
+          cur = cur._parent || null;
+        }
+        var pathHtml = chain.map(function (x, i) {
+          var last = i === chain.length - 1;
+          if (last) return '<span class="cur">' + esc(x.name || "未命名") + '</span>';
+          return '<button type="button" data-goto="' + esc(x.id) + '">' + esc(x.name || "未命名") + '</button><span class="sep">/</span>';
+        }).join("");
+
+        var kids = n._kids || [];
+        var kidHtml = kids.slice(0, 12).map(function (k) {
+          return '<li><button type="button" data-goto="' + esc(k.id) + '">' + esc(k.name || "未命名" + " · #" + k.id) + '</button></li>';
+        }).join("");
+        if (kids.length > 12) kidHtml += '<li><span class="muted">另有 ' + (kids.length - 12) + ' 个</span></li>';
+
+        var reviewChip = n.review
+          ? '<span class="chip warn">待核对 · ' + esc(n.reason || "需要人工确认") + '</span>'
+          : '<span class="chip ok">解析正常</span>';
+
+        els.inspBody.innerHTML =
+          '<div class="insp-name">' + esc(n.name || "未命名节点") + '</div>' +
+          (n.other ? '<div class="insp-other">' + esc(n.other) + '</div>' : '') +
+          '<div class="chips">' +
+          '<span class="chip">第 ' + n.depth + ' 层</span>' +
+          '<span class="chip">' + n.children + ' 个子节点</span>' +
+          reviewChip +
+          '</div>' +
+          '<section class="sect"><h3>祖先路径</h3><div class="path">' + pathHtml + '</div></section>' +
+          '<section class="sect"><h3>Excel 坐标</h3><dl class="kv">' +
+          '<dt>x / y</dt><dd>' + fmt(n.x) + ' / ' + fmt(n.y) + '</dd>' +
+          '<dt>宽 / 高</dt><dd>' + fmt(n.w) + ' / ' + fmt(n.h) + '</dd>' +
+          '<dt>节点 ID</dt><dd class="mono">' + esc(n.id) + '</dd>' +
+          '<dt>填充色</dt><dd>' + (n.fill ? '<i class="swatch" style="background:' + esc(n.fill) + '"></i>' + esc(n.fill) : "—") + '</dd>' +
+          '</dl></section>' +
+          '<section class="sect"><h3>子节点' + (kids.length ? ' · ' + kids.length : '') + '</h3>' +
+          (kids.length ? '<ul class="childlist">' + kidHtml + '</ul>' : '<p class="muted" style="margin:0;font-size:12.5px">没有子节点。</p>') +
+          '</section>';
+
+        var btns = els.inspBody.querySelectorAll("[data-goto]");
+        for (var i = 0; i < btns.length; i++) {
+          btns[i].addEventListener("click", function () {
+            var id = this.getAttribute("data-goto");
+            var t = fam();
+            if (!t) return;
+            var target = t._map.get(id);
+            if (!target) return;
+            expandTo(target);
+            layout();
+            var p = t._map.get(id);
+            selectNode(p);
+          });
+        }
+      }
+
+      function esc(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+      }
+      function fmt(v) { return (Math.round((Number(v) || 0) * 100) / 100).toString(); }
+
+      function expandTo(n) {
+        var cur = n._parent;
+        var guard = 0;
+        while (cur && guard++ < 300) {
+          state.collapsed.delete(cur.id);
+          cur = cur._parent;
+        }
+      }
+
+      function renderFiles() {
+        els.fileCount.textContent = DATA.trees.length + " 份";
+        els.fileList.innerHTML = "";
+        DATA.trees.forEach(function (t, i) {
+          var li = document.createElement("li");
+          var b = document.createElement("button");
+          b.type = "button";
+          b.setAttribute("aria-current", i === state.idx ? "true" : "false");
+          var flag = t.stats.inferred > 0
+            ? '<span class="flag">' + t.stats.inferred + ' 条推断端点</span>'
+            : '<span class="ok">结构完整</span>';
+          b.innerHTML = '<span class="fname">' + esc(t.label || stripPrefix(t.key)) + '</span>' +
+            '<span class="fcount">' + t.stats.nodes + '</span>' +
+            '<span class="fsub">' + t.stats.edges + ' 条关系 · 深度 ' + t.stats.depth + ' · ' + flag + '</span>';
+          b.addEventListener("click", function () { switchFile(i); });
+          li.appendChild(b);
+          els.fileList.appendChild(li);
+        });
+      }
+
+      function switchFile(i) {
+        state.idx = i;
+        state.selected = null;
+        state.hover = null;
+        state.query = "";
+        state.matches = [];
+        state.coord = false;
+        els.q.value = "";
+        els.results.hidden = true;
+        els.results.innerHTML = "";
+        els.searchMeta.textContent = "";
+        els.empty.hidden = true;
+        document.getElementById("btnCoord").setAttribute("aria-pressed", "false");
+        state.layout = null;
+        draw();
+        renderFiles();
+        updateHead();
+        renderInspector(null);
+        openInspector(false);
+        setLoading(true);
+        ensureTree(i, function (err) {
+          if (state.idx !== i) return;
+          setLoading(false);
+          if (err) {
+            els.empty.hidden = false;
+            els.emptyText.textContent = "载入 " + DATA.trees[i].file + " 失败：" + err;
+            return;
+          }
+          var t = DATA.trees[i];
+          state.collapsed = baseCollapsed(t);
+          layout();
+          fitView();
+        });
+      }
+
+      function updateHead() {
+        var t = current();
+        if (!t) return;
+        els.treeName.textContent = t.label || stripPrefix(t.key);
+        els.treeMeta.innerHTML = '<b>' + t.stats.nodes + '</b> 节点 · <b>' + t.stats.edges +
+          '</b> 条关系 · 深度 <b>' + t.stats.depth + '</b> · 根 <b>' + esc(t.rootName || "—") + '</b>';
+      }
+
+      function runSearch() {
+        var q = state.query.trim().toLowerCase();
+        var t = fam();
+        if (!t) return;
+        state.matches = [];
+        els.results.innerHTML = "";
+        if (!q) {
+          els.results.hidden = true;
+          els.searchMeta.textContent = "";
+          draw();
+          return;
+        }
+        var hits = t.nodes.filter(function (n) {
+          return (n.name && n.name.toLowerCase().indexOf(q) >= 0) ||
+            (n.other && n.other.toLowerCase().indexOf(q) >= 0);
+        });
+        state.matches = hits.map(function (n) { return n.id; });
+        els.searchMeta.textContent = hits.length ? "找到 " + hits.length + " 个节点" : "没有匹配";
+        if (hits.length) {
+          els.results.hidden = false;
+          hits.slice(0, 40).forEach(function (n) {
+            var li = document.createElement("li");
+            var b = document.createElement("button");
+            b.type = "button";
+            b.innerHTML = '<b>' + esc(n.name || "未命名") + '</b><span>第 ' + n.depth + ' 层 · ' + esc(shortPath(n)) + '</span>';
+            b.addEventListener("click", function () {
+              expandTo(n);
+              layout();
+              var fresh = fam()._map.get(n.id);
+              selectNode(fresh);
+            });
+            li.appendChild(b);
+            els.results.appendChild(li);
+          });
+          if (hits.length > 40) {
+            var li = document.createElement("li");
+            li.innerHTML = '<span class="muted" style="font-size:11.5px;padding:6px 10px;display:block">仅列出前 40 个，画布上已标出全部匹配</span>';
+            els.results.appendChild(li);
+          }
+        } else {
+          els.results.hidden = true;
+        }
+        draw();
+      }
+
+      function shortPath(n) {
+        var parts = [];
+        var cur = n._parent;
+        var guard = 0;
+        while (cur && guard++ < 4) {
+          parts.unshift(cur.name || "未命名");
+          cur = cur._parent;
+        }
+        return parts.join(" / ") || "根节点";
+      }
+
+      function renderCheck() {
+        var trees = DATA.trees;
+        var totalNodes = 0, totalEdges = 0, okCount = 0, textless = 0, inferred = 0;
+        trees.forEach(function (t) {
+          totalNodes += t.stats.nodes;
+          totalEdges += t.stats.edges;
+          textless += t.stats.textless;
+          inferred += t.stats.inferred;
+          if (t.stats.ok) okCount++;
+        });
+
+        els.cards.innerHTML =
+          '<div class="card"><b>' + trees.length + '</b><span>份 Excel</span></div>' +
+          '<div class="card"><b>' + totalNodes.toLocaleString("zh-CN") + '</b><span>节点行</span></div>' +
+          '<div class="card"><b>' + totalEdges.toLocaleString("zh-CN") + '</b><span>父子关系</span></div>' +
+          '<div class="card"><b>' + okCount + '/' + trees.length + '</b><span>单根且无环</span></div>';
+
+        els.checkBody.innerHTML = "";
+        trees.forEach(function (t, i) {
+          var s = t.stats;
+          var tr = document.createElement("tr");
+          var verdict = s.ok
+            ? (s.inferred ? '<span class="verdict warn"><i></i>通过 · ' + s.inferred + ' 条推断</span>'
+              : '<span class="verdict"><i></i>结构完整</span>')
+            : '<span class="verdict warn"><i></i>需要检查</span>';
+          tr.innerHTML =
+            '<td><button class="filelink" type="button" data-file="' + i + '">' + esc(t.label || stripPrefix(t.key)) + '</button></td>' +
+            '<td class="num">' + s.nodes + '</td>' +
+            '<td class="num">' + s.edges + '</td>' +
+            '<td class="num">' + s.roots + '</td>' +
+            '<td class="num">' + s.cycles + '</td>' +
+            '<td class="num">' + s.depth + '</td>' +
+            '<td class="num">' + s.textless + '</td>' +
+            '<td class="num">' + s.inferred + '</td>' +
+            '<td class="num">' + s.unlinked + '</td>' +
+            '<td>' + verdict + '</td>';
+          els.checkBody.appendChild(tr);
+        });
+
+        var issues = [];
+        issues.push('<div class="note ok"><h3>边数与节点数对得上</h3><p>' + okCount + ' 份导图都是 节点数 − 1 条父子关系，且只有一个根节点，没有环。</p></div>');
+        if (inferred) {
+          var details = [];
+          trees.forEach(function (t) {
+            (t.inferredList || []).forEach(function (e) {
+              details.push((t.label || stripPrefix(t.key)) + ' · #' + e.s + ' → ' + e.t +
+                '（' + esc(e.sn || "?") + ' → ' + esc(e.tn || "?") + '，' + esc(e.why) + '）');
+            });
+          });
+          issues.push('<div class="note warn"><h3>' + inferred + ' 条端点靠坐标推断</h3><p>' + details.join('<br>') + '</p></div>');
+        }
+        if (textless) {
+          issues.push('<div class="note warn"><h3>' + textless + ' 个节点没有文字</h3><p>源图里就是空白占位主题，已在画布上画成空心点，并在各 Excel 的 <span class="mono">node</span> 表里标为待核对。它们仍然占一行、参与树结构。</p></div>');
+        }
+        issues.push('<div class="note"><h3>重绘口径</h3><p>节点取自 <span class="mono">node</span> 表的每一行；父子关系只取 <span class="mono">relation</span> 表中以「父子」开头的行；位置取自 <span class="mono">layout</span> 表。切换「原始坐标」可以直接和源图版式对照。</p></div>');
+        els.notes.innerHTML = issues.join("");
+
+        var links = els.checkBody.querySelectorAll("[data-file]");
+        for (var i = 0; i < links.length; i++) {
+          links[i].addEventListener("click", function () {
+            switchFile(Number(this.getAttribute("data-file")));
+            setView("tree");
+          });
+        }
+      }
+
+      function setView(which) {
+        var check = which === "check";
+        els.checkView.classList.toggle("on", check);
+        els.treeView.classList.toggle("off", check);
+        document.querySelectorAll("[data-view]").forEach(function (b) {
+          b.setAttribute("aria-pressed", b.getAttribute("data-view") === which ? "true" : "false");
+        });
+        if (check) { renderCheck(); }
+        else { resizeCanvas(); }
+      }
+
+      function applyCollapseMode(mode) {
+        var t = fam();
+        if (!t) return;
+        if (mode === "three") {
+          state.collapsed = baseCollapsed(t);
+        } else if (mode === "all") {
+          state.collapsed = new Set();
+        } else {
+          var s = new Set();
+          t.nodes.forEach(function (n) {
+            if (n.depth >= 1 && n.children > 0) s.add(n.id);
+          });
+          state.collapsed = s;
+        }
+        state.selected = null;
+        renderInspector(null);
+        layout();
+        fitView();
+      }
+
+      // interactions
+      els.canvas.addEventListener("pointerdown", function (ev) {
+        if (ev.button !== 0) return;
+        state.dragging = true;
+        state.moved = false;
+        state.startX = ev.clientX;
+        state.startY = ev.clientY;
+        state.startVX = state.view.x;
+        state.startVY = state.view.y;
+        els.canvas.classList.add("dragging");
+        els.canvas.setPointerCapture(ev.pointerId);
+      });
+
+      els.canvas.addEventListener("pointermove", function (ev) {
+        if (state.dragging) {
+          var dx = ev.clientX - state.startX;
+          var dy = ev.clientY - state.startY;
+          if (Math.abs(dx) + Math.abs(dy) > 3) state.moved = true;
+          state.view.x = state.startVX + dx;
+          state.view.y = state.startVY + dy;
+          draw();
+          return;
+        }
+        var pt = worldPoint(ev);
+        var hit = pick(pt);
+        var n = hit ? hit.node : null;
+        if ((n && n.id) !== (state.hover && state.hover.id)) {
+          state.hover = n;
+          els.canvas.style.cursor = hit && hit.badge ? "pointer" : (n ? "pointer" : "grab");
+          draw();
+        }
+      });
+
+      function endDrag(ev) {
+        if (!state.dragging) return;
+        state.dragging = false;
+        els.canvas.classList.remove("dragging");
+        try { els.canvas.releasePointerCapture(ev.pointerId); } catch (e) { }
+      }
+
+      els.canvas.addEventListener("pointerup", function (ev) {
+        var wasMoved = state.moved;
+        endDrag(ev);
+        if (wasMoved) return;
+        var pt = worldPoint(ev);
+        var hit = pick(pt);
+        if (!hit) return;
+        if (hit.badge) {
+          var id = hit.node.id;
+          if (state.collapsed.has(id)) state.collapsed.delete(id);
+          else state.collapsed.add(id);
+          layout();
+          draw();
+          return;
+        }
+        selectNode(hit.node);
+      });
+
+      els.canvas.addEventListener("pointercancel", endDrag);
+
+      els.canvas.addEventListener("dblclick", function (ev) {
+        var pt = worldPoint(ev);
+        var hit = pick(pt);
+        if (!hit) return;
+        if (hit.node._kids.length) {
+          if (state.collapsed.has(hit.node.id)) state.collapsed.delete(hit.node.id);
+          else state.collapsed.add(hit.node.id);
+          layout();
+          draw();
+        }
+      });
+
+      els.canvas.addEventListener("wheel", function (ev) {
+        ev.preventDefault();
+        var pt = worldPoint(ev);
+        var factor = Math.exp(-ev.deltaY * 0.0014);
+        var k = Math.max(0.02, Math.min(6, state.view.k * factor));
+        state.view.x = pt.sx - pt.x * k;
+        state.view.y = pt.sy - pt.y * k;
+        state.view.k = k;
+        els.zoom.textContent = Math.round(k * 100) + "%";
+        draw();
+      }, { passive: false });
+
+      els.q.addEventListener("input", function () {
+        state.query = this.value;
+        runSearch();
+      });
+
+      document.getElementById("btnExpand").addEventListener("click", function () { applyCollapseMode("three"); });
+      document.getElementById("btnAll").addEventListener("click", function () { applyCollapseMode("all"); });
+      document.getElementById("btnCollapse").addEventListener("click", function () { applyCollapseMode("trunk"); });
+      document.getElementById("btnFit").addEventListener("click", fitView);
+      document.getElementById("btnCoord").addEventListener("click", function () {
+        state.coord = !state.coord;
+        this.setAttribute("aria-pressed", state.coord ? "true" : "false");
+        state.selected = null;
+        renderInspector(null);
+        layout();
+        fitView();
+      });
+
+      els.inspClose.addEventListener("click", function () { openInspector(false); });
+      els.scrim.addEventListener("click", function () { openInspector(false); });
+
+      // view tabs
+      var tabs = document.createElement("div");
+      tabs.style.cssText = "display:flex;gap:2px;border:1px solid var(--line);border-radius:3px;padding:2px;background:var(--panel-2)";
+      [["tree", "树状图"], ["check", "核对表"]].forEach(function (pair) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn ghost";
+        b.style.height = "26px";
+        b.textContent = pair[1];
+        b.setAttribute("data-view", pair[0]);
+        b.setAttribute("aria-pressed", pair[0] === "tree" ? "true" : "false");
+        b.addEventListener("click", function () { setView(pair[0]); });
+        tabs.appendChild(b);
+      });
+      document.querySelector(".topbar .spacer").before(tabs);
+
+      window.addEventListener("resize", function () {
+        resizeCanvas();
+      });
+
+      // boot
+      els.genAt.textContent = "数据生成于 " + (DATA.generatedAt || "—");
+      renderFiles();
+      renderCheck();
+      resizeCanvas();
+      switchFile(0);
+    })();
+  </script>
+</body>
+
+</html>

@@ -1,0 +1,42 @@
+### macOS ###
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Thumbnails
+._*
+
+# Python
+*.pyc
+.venv
+
+# Extras
+*.mp4
+*.docx
+!final-*.docx
+
+# 试卷生成物（模板与配置在 templates/，脚本产物在 outputs/）
+# outputs/ 整个目录都是 generate-exam 的运行产物（A/B 试卷 + Ak/Bk 答案卷），不入库；
+# 只保留 .gitkeep 占位，generate-exam.cjs 会直接往 outputs/ 写文件但不会自建目录。
+outputs/*.docx
+!outputs/.gitkeep
+
+# Node
+*.lock
+
+# 工具缓存
+.rumdl_cache/
+
+.workbuddy
+miniprogram_npm
+node_modules
+dist
+performance
+reviews
+
+# 运行时数据（账号盐值/哈希、会话、上传规则、学员作业）——不入库，见 README「部署」
+data/accounts.json
+web/data/upload-rules.json
+web/data/uploads/
+web/data/sessions/
+web/data/runtime-state.json
