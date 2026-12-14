@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """把 8 份 Excel 导图导出为浏览器可直接加载的 JS 数据文件。
 
+契约真源是 data/schema.js（手写）：字段名、顺序与可选列都在那里定义，
+生成器与页面读同一份契约。Excel 侧一律按表头名定位列，不依赖列序。
+
 零依赖：仅用 Python 标准库解析 xlsx（zipfile + xml.etree）。
-用法（在仓库根目录）：python tools/generate_data.py
-固定生成时间以便复现：python tools/generate_data.py --generated-at "2026-11-29 18:17"
+用法（在仓库根目录）：
+    python tools/generate_data.py                     # 重新生成
+    python tools/generate_data.py --check             # 只校验现有产物是否与 xlsx 一致
+    python tools/generate_data.py --generated-at "2026-11-29 18:17"   # 固定时间戳便于逐字节复现
 """
 
 from __future__ import annotations
@@ -11,6 +16,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -18,11 +24,10 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
+SCHEMA_PATH = DATA_DIR / "schema.js"
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 R_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 SHEETS = {"diagram", "node", "relation", "layout"}
-VERSION = 2
-NODE_FIELDS = ["id", "name", "other", "parentIndex", "x", "y", "w", "h", "fill"]
 
 # 顺序即界面中的文件顺序；不要用字母序替代。
 SOURCES = [
@@ -35,6 +40,19 @@ SOURCES = [
     ("fungi", "Fungi", "Fungi.xlsx"),
     ("magnoliophyta", "Magnoliophyta", "Magnoliophyta.xlsx"),
 ]
+
+# Excel 列一律按表头名定位。diagram 的统计列名与内部键名不同，单独做映射。
+DIAGRAM_STATS = {
+    "nodes": "nodes",
+    "edges": "tree_edges",
+    "roots": "roots",
+    "cycles": "cycles",
+    "textless": "textless_nodes",
+    "inferred": "inferred_endpoints",
+    "unlinked": "unlinked_lines",
+    "depth": "max_depth",
+    "ok": "tree_ok",
+}
 
 
 def cell_text(cell: ET.Element) -> str:
@@ -56,7 +74,9 @@ def read_sheets(xlsx: Path) -> dict[str, list[list[str]]]:
             name = sheet.get("name") or ""
             if name not in SHEETS:
                 continue
-            target = targets[sheet.get(R_ID, "")]
+            target = targets.get(sheet.get(R_ID, ""), "")
+            if not target:
+                raise ValueError(f"{xlsx.name} 的工作表 {name} 缺少关系映射")
             if not target.startswith("xl/"):
                 target = "xl/" + target
             root = ET.fromstring(archive.read(target))
@@ -70,53 +90,104 @@ def read_sheets(xlsx: Path) -> dict[str, list[list[str]]]:
         return out
 
 
-def build_tree(key: str, label: str, xlsx: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+def index_by_header(rows: list[list[str]]) -> dict[str, int]:
+    """用表头名建立列下标，表头改名时立刻报错而不是静默错位。"""
+    if not rows:
+        raise ValueError("空工作表")
+    return {name: i for i, name in enumerate(rows[0])}
+
+
+def read_schema(path: Path) -> dict[str, Any]:
+    """读取手写契约 data/schema.js：文件内容是一个 JSON 对象。"""
+    if not path.exists():
+        raise FileNotFoundError(f"缺少契约文件 {path}")
+    text = path.read_text(encoding="utf-8")
+    schema = json.loads(text[text.index("{") : text.rindex("}") + 1])
+    fields = schema.get("nodeFields") or []
+    optional = schema.get("optionalFields") or []
+    if not fields:
+        raise ValueError("schema.js 未声明 nodeFields")
+    for i, name in enumerate(optional):
+        if name not in fields:
+            raise ValueError(f"可选字段 {name} 不在 nodeFields 中")
+        if fields.index(name) != len(fields) - len(optional) + i:
+            raise ValueError(f"可选字段必须位于 nodeFields 末尾：{name}")
+    if not schema.get("version"):
+        raise ValueError("schema.js 未声明 version")
+    return schema
+
+
+def build_row(schema: dict[str, Any], values: dict[str, Any]) -> list[Any]:
+    """按契约顺序输出节点行；可选列为空时省略（可选列必在末尾）。"""
+    optional = schema.get("optionalFields", [])
+    row: list[Any] = []
+    for name in schema["nodeFields"]:
+        value = values.get(name, "")
+        if name in optional and value == "":
+            continue
+        row.append(value)
+    return row
+
+
+def build_tree(
+    key: str, label: str, xlsx: Path, schema: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
     sheets = read_sheets(xlsx)
+    node_cols = index_by_header(sheets["node"])
+    rel_cols = index_by_header(sheets["relation"])
+    lay_cols = index_by_header(sheets["layout"])
+    dia_cols = index_by_header(sheets["diagram"])
     node_rows = sheets["node"][1:]
-    layout = {row[1]: row for row in sheets["layout"][1:]}
-    index = {row[1]: i for i, row in enumerate(node_rows)}
+    layout = {row[lay_cols["node_id"]]: row for row in sheets["layout"][1:]}
+    index = {row[node_cols["node_id"]]: i for i, row in enumerate(node_rows)}
 
     parent_id: dict[str, str] = {}
     inferred: list[dict[str, str]] = []
     for row in sheets["relation"][1:]:
-        if not row[6].startswith("父子"):
+        if not row[rel_cols["type"]].startswith("父子"):
             continue
-        parent_id[row[3]] = row[2]
-        if len(row) > 7 and row[7] == "1":
+        source = row[rel_cols["source_id"]]
+        target = row[rel_cols["target_id"]]
+        parent_id[target] = source
+        if row[rel_cols["needs_review"]] == "1":
             inferred.append(
-                {"s": row[2], "t": row[3], "sn": row[4], "tn": row[5], "why": row[8]}
+                {
+                    "s": source,
+                    "t": target,
+                    "sn": row[rel_cols["source_name"]],
+                    "tn": row[rel_cols["target_name"]],
+                    "why": row[rel_cols["review_reason"]],
+                }
             )
 
     rows: list[list[Any]] = []
     root_id = ""
     root_name = ""
     for row in node_rows:
-        nid = row[1]
+        nid = row[node_cols["node_id"]]
         pid = parent_id.get(nid)
-        parent_index = index[pid] if pid in index else -1
+        parent_index = index.get(pid, -1)
+        if nid not in layout:
+            raise ValueError(f"{xlsx.name} 的节点 {nid} 在 layout 表中缺失")
         pos = layout[nid]
-        # round() 为银行家舍入，与历史产物一致；不要改成 floor(v + 0.5)。
-        node = [nid, row[5], row[6], parent_index] + [
-            round(float(pos[k])) for k in (3, 4, 5, 6)
-        ]
-        if row[9]:
-            node.append(row[9])  # fill 是可选的第 9 列
-        rows.append(node)
+        values = {
+            "id": nid,
+            "name": row[node_cols["name"]],
+            "other": row[node_cols["other_text"]],
+            "parentIndex": parent_index,
+            # round() 为银行家舍入，与历史产物一致；不要改成 floor(v + 0.5)。
+            "x": round(float(pos[lay_cols["x"]])),
+            "y": round(float(pos[lay_cols["y"]])),
+            "w": round(float(pos[lay_cols["w"]])),
+            "h": round(float(pos[lay_cols["h"]])),
+            "fill": row[node_cols["fill"]],
+        }
+        rows.append(build_row(schema, values))
         if parent_index == -1 and not root_id:
-            root_id, root_name = nid, row[5]
+            root_id, root_name = nid, values["name"]
 
     d = sheets["diagram"][1]
-    stats = {
-        "nodes": int(d[2]),
-        "edges": int(d[3]),
-        "roots": int(d[5]),
-        "cycles": int(d[6]),
-        "textless": int(d[8]),
-        "inferred": int(d[9]),
-        "unlinked": int(d[4]),
-        "depth": int(d[7]),
-        "ok": int(d[10]),
-    }
+    stats = {name: int(d[dia_cols[column]]) for name, column in DIAGRAM_STATS.items()}
     payload = {"n": rows, "i": inferred}
     entry = {
         "key": key,
@@ -131,12 +202,16 @@ def build_tree(key: str, label: str, xlsx: Path) -> tuple[dict[str, Any], dict[s
     return payload, entry
 
 
-def validate(key: str, payload: dict[str, Any], entry: dict[str, Any]) -> None:
+def validate(
+    key: str, payload: dict[str, Any], entry: dict[str, Any], schema: dict[str, Any]
+) -> None:
     """交叉校验导出的节点行与 Excel 的 diagram 统计。"""
     rows = payload["n"]
+    full = len(schema["nodeFields"])
+    required = full - len(schema.get("optionalFields", []))
     problems: list[str] = []
     for i, row in enumerate(rows, 1):
-        if not (len(NODE_FIELDS) - 1 <= len(row) <= len(NODE_FIELDS)):
+        if not (required <= len(row) <= full):
             problems.append(f"第 {i} 行字段数为 {len(row)}")
         pi = row[3]
         if pi != -1 and not (0 <= pi < len(rows)):
@@ -156,19 +231,41 @@ def validate(key: str, payload: dict[str, Any], entry: dict[str, Any]) -> None:
             children[row[3]].append(i)
     root = next((i for i, row in enumerate(rows) if row[3] == -1), None)
     depth = 0
+    cycles = 0
+    # 显式环检测：沿父链回溯回到自身即为环
+    for i in range(len(rows)):
+        cur = i
+        steps = 0
+        while rows[cur][3] != -1 and steps <= len(rows):
+            cur = rows[cur][3]
+            steps += 1
+            if cur == i:
+                cycles = 1
+                problems.append(f"第 {i + 1} 行处于父子环中")
+                break
+    reachable = [False] * len(rows)
     if root is not None:
         stack = [(root, 0)]
         while stack:
             i, d = stack.pop()
+            if reachable[i]:
+                continue
+            reachable[i] = True
             depth = max(depth, d)
             stack.extend((c, d + 1) for c in children[i])
+    orphan = sum(1 for r in reachable if not r)
+    if orphan:
+        problems.append(f"{orphan} 个节点无法从根节点到达（父子关系断链或成环）")
     if depth != entry["stats"]["depth"]:
-        problems.append(f"实测深度 {depth} 与 diagram 的 {entry['stats']['depth']} 不符")
+        problems.append(
+            f"实测深度 {depth} 与 diagram 的 {entry['stats']['depth']} 不符"
+        )
 
     measured = {
         "nodes": len(rows),
         "edges": edges,
         "roots": roots,
+        "cycles": cycles,
         "textless": textless,
         "inferred": len(payload["i"]),
     }
@@ -201,6 +298,40 @@ def write(path: Path, text: str) -> None:
         stream.write(text)
 
 
+def render_tree_js(key: str, payload: dict[str, Any]) -> str:
+    return (
+        "window.OD_TREE_DATA = window.OD_TREE_DATA || {}; "
+        f'window.OD_TREE_DATA["{key}"] = {render(payload)};\n'
+    )
+
+
+def render_manifest_js(
+    generated_at: str, schema: dict[str, Any], entries: list[dict[str, Any]]
+) -> str:
+    manifest = {
+        "generatedAt": generated_at,
+        "version": schema["version"],
+        "schema": {
+            "nodeFields": schema["nodeFields"],
+            "optionalFields": schema.get("optionalFields", []),
+        },
+        "trees": entries,
+    }
+    return "window.TREE_MANIFEST = " + render(manifest) + ";\n"
+
+
+def existing_generated_at() -> str | None:
+    """从现有 manifest.js 里取回生成时间，便于 --check 逐字节比对。"""
+    path = DATA_DIR / "manifest.js"
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8")
+    try:
+        return json.loads(text[text.index("{") : text.rindex("}") + 1])["generatedAt"]
+    except (ValueError, KeyError):
+        return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -208,33 +339,53 @@ def main() -> None:
         default=None,
         help='固定生成时间，格式 "YYYY-MM-DD HH:MM"；默认取当前时间',
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="只校验现有产物是否与 xlsx 一致，不写文件；有差异时退出码为 1",
+    )
     args = parser.parse_args()
+
+    schema = read_schema(SCHEMA_PATH)
     generated_at = args.generated_at or dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    if args.check and not args.generated_at:
+        generated_at = existing_generated_at() or generated_at
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     entries: list[dict[str, Any]] = []
+    stale: list[str] = []
     for key, label, filename in SOURCES:
-        payload, entry = build_tree(key, label, ROOT / filename)
-        validate(key, payload, entry)
-        text = (
-            "window.OD_TREE_DATA = window.OD_TREE_DATA || {}; "
-            f'window.OD_TREE_DATA["{key}"] = {render(payload)};\n'
-        )
-        write(DATA_DIR / f"{key}.js", text)
+        payload, entry = build_tree(key, label, ROOT / filename, schema)
+        validate(key, payload, entry, schema)
+        text = render_tree_js(key, payload)
+        target = DATA_DIR / f"{key}.js"
+        if args.check:
+            current = target.read_text(encoding="utf-8") if target.exists() else ""
+            if current != text:
+                stale.append(key)
+        else:
+            write(target, text)
         entries.append(entry)
         print(f"  {key:<16} {len(payload['n']):>5} 节点  {len(payload['i'])} 条推断")
 
-    manifest = {
-        "generatedAt": generated_at,
-        "version": VERSION,
-        "schema": {"nodeFields": NODE_FIELDS},
-        "trees": entries,
-    }
-    write(
-        DATA_DIR / "manifest.js",
-        "window.TREE_MANIFEST = " + render(manifest) + ";\n",
-    )
-    print(f"完成：{len(entries)} 份，生成时间 {generated_at}")
+    manifest_text = render_manifest_js(generated_at, schema, entries)
+    manifest_path = DATA_DIR / "manifest.js"
+    if args.check:
+        current = (
+            manifest_path.read_text(encoding="utf-8") if manifest_path.exists() else ""
+        )
+        if current != manifest_text:
+            stale.append("manifest.js")
+    else:
+        write(manifest_path, manifest_text)
+
+    if args.check:
+        if stale:
+            print("产物与 xlsx 不一致：" + "、".join(stale), file=sys.stderr)
+            sys.exit(1)
+        print(f"校验通过：{len(entries)} 份产物与 xlsx 一致")
+    else:
+        print(f"完成：{len(entries)} 份，生成时间 {generated_at}")
 
 
 if __name__ == "__main__":

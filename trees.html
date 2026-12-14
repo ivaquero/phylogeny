@@ -16,6 +16,11 @@
       --line: #d7dedb;
       --line-soft: #e6ebe9;
       --accent: #0d5f4d;
+      --depth-1: #0d5f4d;
+      --depth-2: #226e58;
+      --depth-3: #3f866f;
+      --depth-4: #6ba18c;
+      --depth-5: #8fb6a6;
       --accent-2: #2c7d66;
       --accent-soft: #e2eeea;
       --warn: #8a5310;
@@ -1131,18 +1136,19 @@
   </div>
   <div class="scrim" id="scrim"></div>
 
+  <script src="data/schema.js"></script>
   <script src="data/manifest.js"></script>
   <script>
     (function () {
       "use strict";
 
-      var MANIFEST = window.TREE_MANIFEST;
-      var hasData = !!(MANIFEST && MANIFEST.trees && MANIFEST.trees.length);
-      var DATA = { generatedAt: hasData ? MANIFEST.generatedAt : "", trees: [] };
+      const MANIFEST = window.TREE_MANIFEST;
+      const hasData = !!(MANIFEST && MANIFEST.trees && MANIFEST.trees.length);
+      const DATA = { generatedAt: hasData ? MANIFEST.generatedAt : "", trees: [] };
       if (hasData) {
         DATA.trees = MANIFEST.trees.map(function (m) {
-          var t = {};
-          for (var k in m) { if (Object.prototype.hasOwnProperty.call(m, k)) t[k] = m[k]; }
+          let t = {};
+          for (let k in m) { if (Object.prototype.hasOwnProperty.call(m, k)) t[k] = m[k]; }
           t._ready = false;
           t._loading = false;
           t._cbs = [];
@@ -1150,7 +1156,7 @@
         });
       }
 
-      var els = {
+      const els = {
         genAt: document.getElementById("genAt"),
         statusText: document.getElementById("statusText"),
         fileCount: document.getElementById("fileCount"),
@@ -1177,8 +1183,8 @@
         scrim: document.getElementById("scrim")
       };
 
-      var ctx = els.canvas.getContext("2d");
-      var state = {
+      const ctx = els.canvas.getContext("2d");
+      const state = {
         idx: 0,
         collapsed: new Set(),
         selected: null,
@@ -1191,7 +1197,7 @@
         moved: false,
         layout: null
       };
-      var NARROW = function () { return window.matchMedia("(max-width:1180px)").matches; };
+      const NARROW = function () { return window.matchMedia("(max-width:1180px)").matches; };
 
       if (!hasData) {
         els.genAt.textContent = "未载入数据";
@@ -1202,27 +1208,39 @@
       }
       els.empty.hidden = true;
 
-      // 数据契约：n 表的列序。parentIndex 是父节点在 n 数组中的下标，-1 表示根；
-      // fill 为可选的第 9 列（8 位 hex 颜色），故最短合法行长为 8。
-      var SUPPORTED_VERSION = 2;
-      var NODE_FIELDS = ["id", "name", "other", "parentIndex", "x", "y", "w", "h", "fill"];
-      var F = {};
+      // 数据契约：唯一真源是 data/schema.js（手写），manifest.js 里的副本必须与之一致。
+      // parentIndex 是父节点在 n 数组中的下标，-1 表示根；optionalFields 里的列可缺省，
+      // 且必须位于字段表末尾，缺省时按尾部省略处理。
+      const SCHEMA = window.TREE_SCHEMA || null;
+      const DEFAULT_NODE_FIELDS = ["id", "name", "other", "parentIndex", "x", "y", "w", "h", "fill"];
+      const DECLARED = SCHEMA || MANIFEST.schema || null;
+      const NODE_FIELDS = (DECLARED && DECLARED.nodeFields) || DEFAULT_NODE_FIELDS;
+      const OPTIONAL_FIELDS = (DECLARED && DECLARED.optionalFields) || ["fill"];
+      const REQUIRED_NODE_FIELDS = NODE_FIELDS.length - OPTIONAL_FIELDS.length;
+      const SUPPORTED_VERSION = (DECLARED && DECLARED.version) || MANIFEST.version;
+      const F = {};
       NODE_FIELDS.forEach(function (key, i) { F[key] = i; });
-      var REQUIRED_NODE_FIELDS = NODE_FIELDS.length - 1;
 
       function contractError() {
         if (MANIFEST.version !== SUPPORTED_VERSION) {
-          return "manifest 版本 " + MANIFEST.version + " 不受支持（本页支持 v" + SUPPORTED_VERSION + "）";
+          return "manifest 版本 " + MANIFEST.version + " 不受支持（契约为 v" + SUPPORTED_VERSION + "）";
         }
-        var declared = MANIFEST.schema && MANIFEST.schema.nodeFields;
-        if (declared && declared.join("|") !== NODE_FIELDS.join("|")) {
-          return "节点字段契约不匹配：生成器声明 [" + declared.join(", ") +
-            "]，本页期望 [" + NODE_FIELDS.join(", ") + "]";
+        if (SCHEMA && MANIFEST.schema && MANIFEST.schema.nodeFields &&
+            MANIFEST.schema.nodeFields.join("|") !== SCHEMA.nodeFields.join("|")) {
+          return "data/schema.js 与 data/manifest.js 的字段契约不一致";
         }
+        const missing = DEFAULT_NODE_FIELDS.filter(function (k) {
+          return NODE_FIELDS.indexOf(k) < 0;
+        });
+        if (missing.length) return "字段契约缺少必需列：" + missing.join(", ");
+        const misordered = OPTIONAL_FIELDS.filter(function (k, i) {
+          return NODE_FIELDS.indexOf(k) !== NODE_FIELDS.length - OPTIONAL_FIELDS.length + i;
+        });
+        if (misordered.length) return "可选字段必须位于字段表末尾：" + misordered.join(", ");
         return null;
       }
 
-      var contractErr = contractError();
+      const contractErr = contractError();
       if (contractErr) {
         els.genAt.textContent = "数据契约不匹配";
         els.statusText.textContent = "版本不兼容";
@@ -1231,21 +1249,37 @@
         return;
       }
 
-      var DEPTH_COLORS = ["#0d5f4d", "#226e58", "#3f866f", "#6ba18c", "#8fb6a6"];
+      // 深度配色只在 CSS 里定义一份，JS 读变量，避免两处维护。
+      const DEPTH_COLORS = ["--depth-1", "--depth-2", "--depth-3", "--depth-4", "--depth-5"].map(function (name) {
+        return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      });
+
+      // 节点尺寸缺省值：坐标模式的命中区与连线端点共用同一组常量。
+      const NODE_W = 40;
+      const NODE_H = 16;
+      // 视图适配的留白与缩放上下限。
+      const FIT_PAD = 56;
+      const FIT_LABEL_ROOM = 190;
+      const FIT_VERTICAL_ROOM = 40;
+      const FIT_OFFSET_X = 14;
+      const FIT_OFFSET_Y = 20;
+      const ZOOM_MIN = 0.02;
+      const ZOOM_MAX = 6;
+      const ZOOM_MAX_FIT = 1.35;
 
       function prep(tree) {
-        var store = window.OD_TREE_DATA || {};
-        var raw = store[tree.key];
+        const store = window.OD_TREE_DATA || {};
+        const raw = store[tree.key];
         if (!raw || !raw.n || !raw.n.length) return "数据文件里没有该树的内容";
-        var rows = raw.n;
+        const rows = raw.n;
         for (var i = 0; i < rows.length; i++) {
           if (rows[i].length < REQUIRED_NODE_FIELDS || rows[i].length > NODE_FIELDS.length) {
             return "第 " + (i + 1) + " 行有 " + rows[i].length + " 个字段，期望 " +
               REQUIRED_NODE_FIELDS + "–" + NODE_FIELDS.length;
           }
         }
-        var nodes = rows.map(function (r) {
-          var name = r[F.name] || "";
+        let nodes = rows.map(function (r) {
+          const name = r[F.name] || "";
           return {
             id: String(r[F.id]),
             name: name,
@@ -1254,14 +1288,14 @@
             fill: r[F.fill] || "",
             review: name ? 0 : 1,
             reason: name ? "" : "源图为空白主题，没有文字",
-            depth: 0, children: 0,
+            depth: -1, children: 0,
             _kids: [], _parent: null, _label: null, _labelW: 0, _badge: null
           };
         });
-        var map = new Map();
+        const map = new Map();
         nodes.forEach(function (n) { map.set(n.id, n); });
         nodes.forEach(function (n, i) {
-          var pi = rows[i][F.parentIndex];
+          const pi = rows[i][F.parentIndex];
           if (typeof pi === "number" && pi >= 0 && pi < nodes.length) {
             n._parent = nodes[pi];
             n._parent._kids.push(n);
@@ -1270,13 +1304,31 @@
         nodes.forEach(function (n) {
           n._kids.sort(function (a, b) { return (a.y - b.y) || a.name.localeCompare(b.name); });
         });
-        var roots = nodes.filter(function (n) { return !n._parent; });
-        function walk(n, d) {
-          n.depth = d;
-          n.children = n._kids.length;
-          n._kids.forEach(function (k) { walk(k, d + 1); });
+        const roots = nodes.filter(function (n) { return !n._parent; });
+        if (!roots.length) return "没有根节点：父子关系可能成环";
+        // 显式环检测：沿父链回溯回到自身即为环。每个节点只有一个父，
+        // 因此环上的节点必然与根断开，不会被下面的遍历触达。
+        for (var i = 0; i < nodes.length; i++) {
+          let cur = nodes[i];
+          let steps = 0;
+          while (cur._parent && steps <= nodes.length) {
+            cur = cur._parent; steps++;
+            if (cur === nodes[i]) return "父子关系存在环";
+          }
         }
-        roots.forEach(function (r) { walk(r, 0); });
+        // 迭代遍历：不用递归，成环或断链都不会栈溢出
+        const stack = roots.map(function (r) { return [r, 0]; });
+        while (stack.length) {
+          const top = stack.pop();
+          const node = top[0];
+          const level = top[1];
+          if (node.depth >= 0) continue;
+          node.depth = level;
+          node.children = node._kids.length;
+          for (let k = node._kids.length - 1; k >= 0; k--) stack.push([node._kids[k], level + 1]);
+        }
+        const orphans = nodes.filter(function (n) { return n.depth < 0; });
+        if (orphans.length) return orphans.length + " 个节点无法从根节点到达（父子关系断链）";
         tree.nodes = nodes;
         tree._map = map;
         tree._roots = roots;
@@ -1287,7 +1339,7 @@
       function current() { return DATA.trees[state.idx]; }
 
       function baseCollapsed(tree) {
-        var s = new Set();
+        let s = new Set();
         tree.nodes.forEach(function (n) {
           if (n.children > 0 && n.depth >= 2) s.add(n.id);
         });
@@ -1295,30 +1347,30 @@
       }
 
       function fam() {
-        var t = current();
+        let t = current();
         return (t && t._ready) ? t : null;
       }
 
       function ensureTree(i, cb) {
-        var t = DATA.trees[i];
+        let t = DATA.trees[i];
         if (!t) { cb("索引超出范围"); return; }
         if (t._ready) { cb(null); return; }
         if (t._loading) { t._cbs.push(cb); return; }
         t._loading = true;
         t._cbs = [cb];
-        var script = document.createElement("script");
+        const script = document.createElement("script");
         script.async = true;
         script.src = t.data;
         script.onload = function () {
           t._loading = false;
-          var err = prep(t);
-          var cbs = t._cbs;
+          const err = prep(t);
+          let cbs = t._cbs;
           t._cbs = [];
           cbs.forEach(function (f) { f(err); });
         };
         script.onerror = function () {
           t._loading = false;
-          var cbs = t._cbs;
+          const cbs = t._cbs;
           t._cbs = [];
           cbs.forEach(function (f) { f("找不到 " + t.data); });
         };
@@ -1331,27 +1383,29 @@
       }
 
       function layoutTidy(tree) {
-        var rowH = 26, colW = 208;
-        var cursor = 0;
-        var vis = [];
-        var pos = new Map();
+        const rowH = 26;
+        const colW = 208;
+        let cursor = 0;
+        let vis = [];
+        const pos = new Map();
 
         function walk(n, d) {
-          var kids = state.collapsed.has(n.id) ? [] : n._kids;
-          var y;
+          let kids = state.collapsed.has(n.id) ? [] : n._kids;
+          let y;
           if (kids.length === 0) {
             y = cursor;
             cursor += rowH;
           } else {
-            var first = null, last = null;
+            let first = null;
+            let last = null;
             kids.forEach(function (k) {
-              var yy = walk(k, d + 1);
+              const yy = walk(k, d + 1);
               if (first === null) first = yy;
               last = yy;
             });
             y = (first + last) / 2;
           }
-          var p = { x: d * colW, y: y };
+          let p = { x: d * colW, y: y };
           n._pd = d;
           pos.set(n.id, p);
           vis.push(n);
@@ -1359,7 +1413,7 @@
         }
         tree._roots.forEach(function (r) { walk(r, 0); });
 
-        var links = [];
+        let links = [];
         vis.forEach(function (n) {
           if (state.collapsed.has(n.id)) return;
           n._kids.forEach(function (k) {
@@ -1367,9 +1421,12 @@
           });
         });
 
-        var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
         vis.forEach(function (n) {
-          var p = pos.get(n.id);
+          let p = pos.get(n.id);
           n._px = p.x;
           n._py = p.y;
           minX = Math.min(minX, p.x);
@@ -1381,17 +1438,20 @@
       }
 
       function layoutCoords(tree) {
-        var vis = tree.nodes;
-        var links = [];
-        var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        const vis = tree.nodes;
+        let links = [];
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
         vis.forEach(function (n) {
           n._px = n.x;
           n._py = n.y;
           n._pd = n.depth || 0;
           minX = Math.min(minX, n.x);
-          maxX = Math.max(maxX, n.x + (n.w || 40));
+          maxX = Math.max(maxX, n.x + (n.w || NODE_W));
           minY = Math.min(minY, n.y);
-          maxY = Math.max(maxY, n.y + (n.h || 16));
+          maxY = Math.max(maxY, n.y + (n.h || NODE_H));
         });
         tree.nodes.forEach(function (n) {
           if (n._parent) links.push([n._parent, n]);
@@ -1400,7 +1460,7 @@
       }
 
       function layout() {
-        var tree = fam();
+        const tree = fam();
         state.layout = state.coord ? layoutCoords(tree) : layoutTidy(tree);
         measureLabels(state.layout.vis);
         return state.layout;
@@ -1410,13 +1470,13 @@
         ctx.save();
         ctx.font = "12px 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
         vis.forEach(function (n) {
-          var text = n.name || "";
+          const text = n.name || "";
           if (!text) { n._label = ""; n._labelW = 0; return; }
-          var max = 168;
+          const max = 168;
           if (ctx.measureText(text).width <= max) {
             n._label = text;
           } else {
-            var cut = text;
+            let cut = text;
             while (cut.length > 1 && ctx.measureText(cut + "…").width > max) cut = cut.slice(0, -1);
             n._label = cut + "…";
           }
@@ -1426,57 +1486,67 @@
       }
 
       function canvasSize() {
-        var r = els.canvas.getBoundingClientRect();
+        let r = els.canvas.getBoundingClientRect();
         return { w: Math.max(1, r.width), h: Math.max(1, r.height) };
       }
 
       function fitView() {
-        var l = state.layout;
+        let l = state.layout;
         if (!l || !l.vis.length) return;
-        var size = canvasSize();
-        var b = l.bounds;
-        var pad = 56;
-        var bw = Math.max(1, b.maxX - b.minX + 190);
-        var bh = Math.max(1, b.maxY - b.minY + 40);
-        var k = Math.min((size.w - pad * 2) / bw, (size.h - pad * 2) / bh);
-        k = Math.max(0.02, Math.min(k, 1.35));
+        let size = canvasSize();
+        let b = l.bounds;
+        const bw = Math.max(1, b.maxX - b.minX + FIT_LABEL_ROOM);
+        const bh = Math.max(1, b.maxY - b.minY + FIT_VERTICAL_ROOM);
+        let k = Math.min((size.w - FIT_PAD * 2) / bw, (size.h - FIT_PAD * 2) / bh);
+        k = Math.max(ZOOM_MIN, Math.min(k, ZOOM_MAX_FIT));
         state.view.k = k;
-        state.view.x = (size.w - bw * k) / 2 - b.minX * k + 14 * k;
-        state.view.y = (size.h - bh * k) / 2 - b.minY * k + 20 * k;
+        state.view.x = (size.w - bw * k) / 2 - b.minX * k + FIT_OFFSET_X * k;
+        state.view.y = (size.h - bh * k) / 2 - b.minY * k + FIT_OFFSET_Y * k;
         els.zoom.textContent = Math.round(k * 100) + "%";
         draw();
       }
 
       function centerNode(n) {
         if (!n) return;
-        var size = canvasSize();
+        let size = canvasSize();
         state.view.x = size.w / 2 - n._px * state.view.k;
         state.view.y = size.h / 2 - n._py * state.view.k;
         draw();
       }
 
       function resizeCanvas() {
-        var size = canvasSize();
-        var dpr = window.devicePixelRatio || 1;
+        let size = canvasSize();
+        let dpr = window.devicePixelRatio || 1;
         els.canvas.width = Math.round(size.w * dpr);
         els.canvas.height = Math.round(size.h * dpr);
-        draw();
+        scheduleDraw();
+      }
+
+      // 高频交互（拖动、缩放、悬停）合并到一帧绘制，避免重复重绘。
+      let drawQueued = false;
+      function scheduleDraw() {
+        if (drawQueued) return;
+        drawQueued = true;
+        requestAnimationFrame(function () {
+          drawQueued = false;
+          draw();
+        });
       }
 
       function draw() {
-        var size = canvasSize();
-        var dpr = window.devicePixelRatio || 1;
+        const size = canvasSize();
+        const dpr = window.devicePixelRatio || 1;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, size.w, size.h);
         if (!state.layout) return;
 
-        var v = state.view;
+        let v = state.view;
         ctx.setTransform(dpr * v.k, 0, 0, dpr * v.k, dpr * v.x, dpr * v.y);
-        var l = state.layout;
-        var labelVisible = v.k > 0.45;
+        let l = state.layout;
+        const labelVisible = v.k > 0.45;
         var selected = state.selected;
         var hover = state.hover;
-        var matchSet = new Set(state.matches);
+        const matchSet = new Set(state.matches);
 
         // links
         ctx.strokeStyle = "rgba(21,33,30,.26)";
@@ -1484,15 +1554,20 @@
         ctx.lineCap = "round";
         ctx.beginPath();
         l.links.forEach(function (pair) {
-          var a = pair[0], b = pair[1];
+          const a = pair[0];
+          let b = pair[1];
           if (state.coord) {
-            var ax = a._px + (a.w || 0) / 2, ay = a._py + (a.h || 0) / 2;
-            var bx = b._px + (b.w || 0) / 2, by = b._py + (b.h || 0) / 2;
+            const ax = a._px + (a.w || NODE_W) / 2;
+            const ay = a._py + (a.h || NODE_H) / 2;
+            let bx = b._px + (b.w || NODE_W) / 2;
+            let by = b._py + (b.h || NODE_H) / 2;
             ctx.moveTo(ax, ay);
             ctx.lineTo(bx, by);
           } else {
-            var x1 = a._px + 7, y1 = a._py;
-            var x2 = b._px - 7, y2 = b._py;
+            const x1 = a._px + 7;
+            const y1 = a._py;
+            const x2 = b._px - 7;
+            const y2 = b._py;
             ctx.moveTo(x1, y1);
             ctx.bezierCurveTo(x1 + 34, y1, x2 - 34, y2, x2, y2);
           }
@@ -1501,11 +1576,11 @@
 
         // nodes
         l.vis.forEach(function (n) {
-          var col = DEPTH_COLORS[Math.min(n._pd || 0, DEPTH_COLORS.length - 1)] || DEPTH_COLORS[2];
-          var isSel = selected && selected.id === n.id;
-          var isHover = hover && hover.id === n.id;
-          var isMatch = matchSet.has(n.id);
-          var r = isSel ? Math.max(5.2, 3.6 / v.k) : Math.max(3.2, 2.4 / v.k);
+          const col = DEPTH_COLORS[Math.min(n._pd || 0, DEPTH_COLORS.length - 1)] || DEPTH_COLORS[2];
+          const isSel = selected && selected.id === n.id;
+          const isHover = hover && hover.id === n.id;
+          const isMatch = matchSet.has(n.id);
+          const r = isSel ? Math.max(5.2, 3.6 / v.k) : Math.max(3.2, 2.4 / v.k);
 
           if (!n.name) {
             ctx.beginPath();
@@ -1535,13 +1610,13 @@
             ctx.stroke();
           }
 
-          var showLabel = !!n._label && (labelVisible || isSel || isHover || isMatch);
+          let showLabel = !!n._label && (labelVisible || isSel || isHover || isMatch);
           if (!n._label && (isSel || isHover)) showLabel = true;
           if (showLabel) {
-            var labelText = n._label || "未命名";
+            const labelText = n._label || "未命名";
             ctx.font = (isSel ? "600 " : "") + "12px 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
             ctx.textBaseline = "middle";
-            var lw = n._labelW || ctx.measureText(labelText).width;
+            const lw = n._labelW || ctx.measureText(labelText).width;
             if (isHover || isSel) {
               ctx.fillStyle = "rgba(226,238,234,.92)";
               roundRect(n._px + 7, n._py - 10, lw + 12, 20, 3);
@@ -1555,12 +1630,12 @@
           // expand badge
           n._badge = null;
           if (!state.coord && n._kids.length && state.collapsed.has(n.id)) {
-            var bx = n._px + (n._label ? n._labelW : (n.name ? 0 : 4)) + 18;
-            var by = n._py;
-            var txt = "+" + n._kids.length;
+            const bx = n._px + (n._label ? n._labelW : (n.name ? 0 : 4)) + 18;
+            const by = n._py;
+            const txt = "+" + n._kids.length;
             ctx.font = "10.5px 'Segoe UI','PingFang SC',sans-serif";
-            var tw = ctx.measureText(txt).width;
-            var boxW = tw + 10;
+            const tw = ctx.measureText(txt).width;
+            const boxW = tw + 10;
             if (labelVisible || isSel || isHover) {
               ctx.fillStyle = "rgba(13,95,77,.1)";
               roundRect(bx - 2, by - 8, boxW, 16, 3);
@@ -1585,9 +1660,9 @@
       }
 
       function worldPoint(ev) {
-        var rect = els.canvas.getBoundingClientRect();
-        var sx = ev.clientX - rect.left;
-        var sy = ev.clientY - rect.top;
+        const rect = els.canvas.getBoundingClientRect();
+        const sx = ev.clientX - rect.left;
+        const sy = ev.clientY - rect.top;
         return {
           x: (sx - state.view.x) / state.view.k,
           y: (sy - state.view.y) / state.view.k,
@@ -1596,32 +1671,41 @@
       }
 
       function pick(pt) {
-        var l = state.layout;
+        const l = state.layout;
         if (!l) return null;
-        var best = null, bestD = Infinity;
-        for (var i = l.vis.length - 1; i >= 0; i--) {
-          var n = l.vis[i];
+        let best = null;
+        let bestD = Infinity;
+        for (let i = l.vis.length - 1; i >= 0; i--) {
+          let n = l.vis[i];
           if (n._badge) {
-            var b = n._badge;
+            let b = n._badge;
             if (pt.x >= b.x - 3 && pt.x <= b.x + b.w + 3 && pt.y >= b.y - 3 && pt.y <= b.y + b.h + 3) {
               return { node: n, badge: true };
             }
           }
-          var hit;
+          let hit;
           if (state.coord) {
-            hit = pt.x >= n._px - 4 && pt.x <= n._px + (n.w || 40) + 4 &&
-              pt.y >= n._py - 4 && pt.y <= n._py + (n.h || 16) + 4;
+            hit = pt.x >= n._px - 4 && pt.x <= n._px + (n.w || NODE_W) + 4 &&
+              pt.y >= n._py - 4 && pt.y <= n._py + (n.h || NODE_H) + 4;
           } else {
-            var w = n.name ? (n._labelW || 60) : 46;
+            const w = n.name ? (n._labelW || 60) : 46;
             hit = pt.x >= n._px - 10 && pt.x <= n._px + 14 + w &&
               Math.abs(pt.y - n._py) <= 12;
           }
           if (hit) {
-            var d = Math.abs(pt.x - n._px) + Math.abs(pt.y - n._py);
+            const d = Math.abs(pt.x - n._px) + Math.abs(pt.y - n._py);
             if (d < bestD) { bestD = d; best = { node: n, badge: false }; }
           }
         }
         return best;
+      }
+
+      // 徽章点击与双击共用同一套折叠切换。
+      function toggleCollapsed(id) {
+        if (state.collapsed.has(id)) state.collapsed.delete(id);
+        else state.collapsed.add(id);
+        layout();
+        draw();
       }
 
       function selectNode(n, opts) {
@@ -1642,26 +1726,26 @@
           els.inspBody.innerHTML = '<p class="empty-note">在画布上点一个节点，这里会显示它在 Excel 里的名称、父节点、层级、坐标和核对标记。</p>';
           return;
         }
-        var chain = [];
-        var cur = n;
-        var guard = 0;
+        const chain = [];
+        let cur = n;
+        let guard = 0;
         while (cur && guard++ < 200) {
           chain.unshift(cur);
           cur = cur._parent || null;
         }
-        var pathHtml = chain.map(function (x, i) {
-          var last = i === chain.length - 1;
+        const pathHtml = chain.map(function (x, i) {
+          const last = i === chain.length - 1;
           if (last) return '<span class="cur">' + esc(x.name || "未命名") + '</span>';
           return '<button type="button" data-goto="' + esc(x.id) + '">' + esc(x.name || "未命名") + '</button><span class="sep">/</span>';
         }).join("");
 
-        var kids = n._kids || [];
-        var kidHtml = kids.slice(0, 12).map(function (k) {
+        const kids = n._kids || [];
+        let kidHtml = kids.slice(0, 12).map(function (k) {
           return '<li><button type="button" data-goto="' + esc(k.id) + '">' + esc(k.name || "未命名" + " · #" + k.id) + '</button></li>';
         }).join("");
         if (kids.length > 12) kidHtml += '<li><span class="muted">另有 ' + (kids.length - 12) + ' 个</span></li>';
 
-        var reviewChip = n.review
+        const reviewChip = n.review
           ? '<span class="chip warn">待核对 · ' + esc(n.reason || "需要人工确认") + '</span>'
           : '<span class="chip ok">解析正常</span>';
 
@@ -1684,17 +1768,17 @@
           (kids.length ? '<ul class="childlist">' + kidHtml + '</ul>' : '<p class="muted" style="margin:0;font-size:12.5px">没有子节点。</p>') +
           '</section>';
 
-        var btns = els.inspBody.querySelectorAll("[data-goto]");
+        const btns = els.inspBody.querySelectorAll("[data-goto]");
         for (var i = 0; i < btns.length; i++) {
           btns[i].addEventListener("click", function () {
-            var id = this.getAttribute("data-goto");
-            var t = fam();
+            const id = this.getAttribute("data-goto");
+            let t = fam();
             if (!t) return;
-            var target = t._map.get(id);
+            const target = t._map.get(id);
             if (!target) return;
             expandTo(target);
             layout();
-            var p = t._map.get(id);
+            const p = t._map.get(id);
             selectNode(p);
           });
         }
@@ -1708,8 +1792,8 @@
       function fmt(v) { return (Math.round((Number(v) || 0) * 100) / 100).toString(); }
 
       function expandTo(n) {
-        var cur = n._parent;
-        var guard = 0;
+        let cur = n._parent;
+        let guard = 0;
         while (cur && guard++ < 300) {
           state.collapsed.delete(cur.id);
           cur = cur._parent;
@@ -1720,11 +1804,11 @@
         els.fileCount.textContent = DATA.trees.length + " 份";
         els.fileList.innerHTML = "";
         DATA.trees.forEach(function (t, i) {
-          var li = document.createElement("li");
-          var b = document.createElement("button");
+          let li = document.createElement("li");
+          let b = document.createElement("button");
           b.type = "button";
           b.setAttribute("aria-current", i === state.idx ? "true" : "false");
-          var flag = t.stats.inferred > 0
+          const flag = t.stats.inferred > 0
             ? '<span class="flag">' + t.stats.inferred + ' 条推断端点</span>'
             : '<span class="ok">结构完整</span>';
           b.innerHTML = '<span class="fname">' + esc(t.label || t.key) + '</span>' +
@@ -1764,7 +1848,7 @@
             els.emptyText.textContent = "载入 " + DATA.trees[i].file + " 失败：" + err;
             return;
           }
-          var t = DATA.trees[i];
+          let t = DATA.trees[i];
           state.collapsed = baseCollapsed(t);
           layout();
           fitView();
@@ -1772,7 +1856,7 @@
       }
 
       function updateHead() {
-        var t = current();
+        let t = current();
         if (!t) return;
         els.treeName.textContent = t.label || t.key;
         els.treeMeta.innerHTML = '<b>' + t.stats.nodes + '</b> 节点 · <b>' + t.stats.edges +
@@ -1780,8 +1864,8 @@
       }
 
       function runSearch() {
-        var q = state.query.trim().toLowerCase();
-        var t = fam();
+        const q = state.query.trim().toLowerCase();
+        let t = fam();
         if (!t) return;
         state.matches = [];
         els.results.innerHTML = "";
@@ -1791,7 +1875,7 @@
           draw();
           return;
         }
-        var hits = t.nodes.filter(function (n) {
+        const hits = t.nodes.filter(function (n) {
           return (n.name && n.name.toLowerCase().indexOf(q) >= 0) ||
             (n.other && n.other.toLowerCase().indexOf(q) >= 0);
         });
@@ -1800,21 +1884,21 @@
         if (hits.length) {
           els.results.hidden = false;
           hits.slice(0, 40).forEach(function (n) {
-            var li = document.createElement("li");
-            var b = document.createElement("button");
+            let li = document.createElement("li");
+            let b = document.createElement("button");
             b.type = "button";
             b.innerHTML = '<b>' + esc(n.name || "未命名") + '</b><span>第 ' + n.depth + ' 层 · ' + esc(shortPath(n)) + '</span>';
             b.addEventListener("click", function () {
               expandTo(n);
               layout();
-              var fresh = fam()._map.get(n.id);
+              const fresh = fam()._map.get(n.id);
               selectNode(fresh);
             });
             li.appendChild(b);
             els.results.appendChild(li);
           });
           if (hits.length > 40) {
-            var li = document.createElement("li");
+            const li = document.createElement("li");
             li.innerHTML = '<span class="muted" style="font-size:11.5px;padding:6px 10px;display:block">仅列出前 40 个，画布上已标出全部匹配</span>';
             els.results.appendChild(li);
           }
@@ -1825,9 +1909,9 @@
       }
 
       function shortPath(n) {
-        var parts = [];
-        var cur = n._parent;
-        var guard = 0;
+        const parts = [];
+        let cur = n._parent;
+        let guard = 0;
         while (cur && guard++ < 4) {
           parts.unshift(cur.name || "未命名");
           cur = cur._parent;
@@ -1837,23 +1921,27 @@
 
       // 浏览器端独立重算：只从 data/ 的节点行出发，不消费清单里的统计字段。
       // inferred / unlinked 无法由节点行还原，仍标注为生成器元数据。
-      var verifyDone = false;
-      var verifyRunning = false;
+      let verifyDone = false;
+      let verifyRunning = false;
 
       function verifyTree(t) {
         if (!t._ready) return null;
-        var nodes = t.nodes;
-        var edges = 0, textless = 0, depth = 0, cycles = 0;
+        const nodes = t.nodes;
+        let edges = 0;
+        let textless = 0;
+        let depth = 0;
+        let cycles = 0;
         nodes.forEach(function (n) {
           if (n._parent) edges++;
           if (!n.name) textless++;
           if (n.depth > depth) depth = n.depth;
-          var cur = n, steps = 0;
+          let cur = n;
+          let steps = 0;
           while (cur && steps <= nodes.length) { cur = cur._parent; steps++; }
           if (cur) cycles++;
         });
-        var s = t.stats || {};
-        var diffs = [];
+        let s = t.stats || {};
+        const diffs = [];
         [["nodes", nodes.length, s.nodes], ["edges", edges, s.edges],
          ["roots", t._roots.length, s.roots], ["cycles", cycles, s.cycles],
          ["depth", depth, s.depth], ["textless", textless, s.textless]
@@ -1868,7 +1956,7 @@
       }
 
       function ensureAllTrees(cb) {
-        var left = DATA.trees.length;
+        let left = DATA.trees.length;
         if (!left) { cb(); return; }
         DATA.trees.forEach(function (t, i) {
           ensureTree(i, function () { if (--left === 0) cb(); });
@@ -1895,11 +1983,16 @@
       }
 
       function renderCheckReady() {
-        var trees = DATA.trees;
-        var totalNodes = 0, totalEdges = 0, verifiedCount = 0, textless = 0, inferred = 0;
-        var failed = [], mismatches = [];
+        const trees = DATA.trees;
+        let totalNodes = 0;
+        let totalEdges = 0;
+        let verifiedCount = 0;
+        let textless = 0;
+        let inferred = 0;
+        const failed = [];
+        const mismatches = [];
         trees.forEach(function (t) {
-          var v = t._verify;
+          let v = t._verify;
           totalNodes += v ? v.nodes : (t.stats.nodes || 0);
           totalEdges += v ? v.edges : (t.stats.edges || 0);
           textless += v ? v.textless : (t.stats.textless || 0);
@@ -1917,13 +2010,13 @@
 
         els.checkBody.innerHTML = "";
         trees.forEach(function (t, i) {
-          var v = t._verify;
-          var s = t.stats;
-          var tr = document.createElement("tr");
-          var cells = v
+          const v = t._verify;
+          let s = t.stats;
+          const tr = document.createElement("tr");
+          const cells = v
             ? [v.nodes, v.edges, v.roots, v.cycles, v.depth, v.textless]
             : [s.nodes, s.edges, s.roots, s.cycles, s.depth, s.textless];
-          var verdict = !v
+          const verdict = !v
             ? '<span class="verdict warn"><i></i>无法重算</span>'
             : v.diffs.length
               ? '<span class="verdict warn"><i></i>' + v.diffs.length + ' 项不符</span>'
@@ -1938,7 +2031,7 @@
           els.checkBody.appendChild(tr);
         });
 
-        var issues = [];
+        const issues = [];
         if (mismatches.length) {
           issues.push('<div class="note warn"><h3>' + mismatches.length + ' 份导图的实测统计与清单不符</h3><p>' + mismatches.join('<br>') + '</p></div>');
         } else if (failed.length) {
@@ -1947,7 +2040,7 @@
           issues.push('<div class="note ok"><h3>浏览器端独立重算通过</h3><p>' + trees.length + ' 份导图的节点数、边数、根数、环数、深度与无文字节点数均与清单一致。重算只读取 data/ 的节点行，不依赖清单里的统计字段。</p></div>');
         }
         if (inferred) {
-          var details = [];
+          const details = [];
           trees.forEach(function (t) {
             (t.inferredList || []).forEach(function (e) {
               details.push(esc(t.label || t.key) + ' · #' + esc(e.s) + ' → ' + esc(e.t) +
@@ -1972,7 +2065,7 @@
       }
 
       function setView(which) {
-        var check = which === "check";
+        const check = which === "check";
         els.checkView.classList.toggle("on", check);
         els.treeView.classList.toggle("off", check);
         document.querySelectorAll("[data-view]").forEach(function (b) {
@@ -1983,14 +2076,14 @@
       }
 
       function applyCollapseMode(mode) {
-        var t = fam();
+        const t = fam();
         if (!t) return;
         if (mode === "three") {
           state.collapsed = baseCollapsed(t);
         } else if (mode === "all") {
           state.collapsed = new Set();
         } else {
-          var s = new Set();
+          const s = new Set();
           t.nodes.forEach(function (n) {
             if (n.depth >= 1 && n.children > 0) s.add(n.id);
           });
@@ -2017,21 +2110,21 @@
 
       els.canvas.addEventListener("pointermove", function (ev) {
         if (state.dragging) {
-          var dx = ev.clientX - state.startX;
-          var dy = ev.clientY - state.startY;
+          const dx = ev.clientX - state.startX;
+          const dy = ev.clientY - state.startY;
           if (Math.abs(dx) + Math.abs(dy) > 3) state.moved = true;
           state.view.x = state.startVX + dx;
           state.view.y = state.startVY + dy;
-          draw();
+          scheduleDraw();
           return;
         }
-        var pt = worldPoint(ev);
-        var hit = pick(pt);
-        var n = hit ? hit.node : null;
+        let pt = worldPoint(ev);
+        let hit = pick(pt);
+        const n = hit ? hit.node : null;
         if ((n && n.id) !== (state.hover && state.hover.id)) {
           state.hover = n;
           els.canvas.style.cursor = hit && hit.badge ? "pointer" : (n ? "pointer" : "grab");
-          draw();
+          scheduleDraw();
         }
       });
 
@@ -2043,18 +2136,14 @@
       }
 
       els.canvas.addEventListener("pointerup", function (ev) {
-        var wasMoved = state.moved;
+        const wasMoved = state.moved;
         endDrag(ev);
         if (wasMoved) return;
-        var pt = worldPoint(ev);
-        var hit = pick(pt);
+        let pt = worldPoint(ev);
+        let hit = pick(pt);
         if (!hit) return;
         if (hit.badge) {
-          var id = hit.node.id;
-          if (state.collapsed.has(id)) state.collapsed.delete(id);
-          else state.collapsed.add(id);
-          layout();
-          draw();
+          toggleCollapsed(hit.node.id);
           return;
         }
         selectNode(hit.node);
@@ -2063,27 +2152,24 @@
       els.canvas.addEventListener("pointercancel", endDrag);
 
       els.canvas.addEventListener("dblclick", function (ev) {
-        var pt = worldPoint(ev);
-        var hit = pick(pt);
+        let pt = worldPoint(ev);
+        const hit = pick(pt);
         if (!hit) return;
         if (hit.node._kids.length) {
-          if (state.collapsed.has(hit.node.id)) state.collapsed.delete(hit.node.id);
-          else state.collapsed.add(hit.node.id);
-          layout();
-          draw();
+          toggleCollapsed(hit.node.id);
         }
       });
 
       els.canvas.addEventListener("wheel", function (ev) {
         ev.preventDefault();
-        var pt = worldPoint(ev);
-        var factor = Math.exp(-ev.deltaY * 0.0014);
-        var k = Math.max(0.02, Math.min(6, state.view.k * factor));
+        const pt = worldPoint(ev);
+        const factor = Math.exp(-ev.deltaY * 0.0014);
+        const k = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, state.view.k * factor));
         state.view.x = pt.sx - pt.x * k;
         state.view.y = pt.sy - pt.y * k;
         state.view.k = k;
         els.zoom.textContent = Math.round(k * 100) + "%";
-        draw();
+        scheduleDraw();
       }, { passive: false });
 
       els.q.addEventListener("input", function () {
@@ -2111,7 +2197,7 @@
       var tabs = document.createElement("div");
       tabs.style.cssText = "display:flex;gap:2px;border:1px solid var(--line);border-radius:3px;padding:2px;background:var(--panel-2)";
       [["tree", "树状图"], ["check", "核对表"]].forEach(function (pair) {
-        var b = document.createElement("button");
+        const b = document.createElement("button");
         b.type = "button";
         b.className = "btn ghost";
         b.style.height = "26px";
