@@ -1197,28 +1197,61 @@
         els.genAt.textContent = "未载入数据";
         els.statusText.textContent = "缺少数据文件";
         els.empty.hidden = false;
-        els.emptyText.textContent = "没有找到 window.TREE_MANIFEST。请把 trees.html 和 data/manifest.js 放在同一目录，或先运行转换程序生成数据。";
+        els.emptyText.textContent = "没有找到 window.TREE_MANIFEST。请把 trees.html 和 data/manifest.js 放在同一目录；若 data/ 为空，先运行 python tools/generate_data.py（见 README.md）。";
         return;
       }
       els.empty.hidden = true;
 
-      var DEPTH_COLORS = ["#0d5f4d", "#226e58", "#3f866f", "#6ba18c", "#8fb6a6"];
+      // 数据契约：n 表的列序。parentIndex 是父节点在 n 数组中的下标，-1 表示根；
+      // fill 为可选的第 9 列（8 位 hex 颜色），故最短合法行长为 8。
+      var SUPPORTED_VERSION = 2;
+      var NODE_FIELDS = ["id", "name", "other", "parentIndex", "x", "y", "w", "h", "fill"];
+      var F = {};
+      NODE_FIELDS.forEach(function (key, i) { F[key] = i; });
+      var REQUIRED_NODE_FIELDS = NODE_FIELDS.length - 1;
 
-      function stripPrefix(name) { return name.replace(/^/, ""); }
+      function contractError() {
+        if (MANIFEST.version !== SUPPORTED_VERSION) {
+          return "manifest 版本 " + MANIFEST.version + " 不受支持（本页支持 v" + SUPPORTED_VERSION + "）";
+        }
+        var declared = MANIFEST.schema && MANIFEST.schema.nodeFields;
+        if (declared && declared.join("|") !== NODE_FIELDS.join("|")) {
+          return "节点字段契约不匹配：生成器声明 [" + declared.join(", ") +
+            "]，本页期望 [" + NODE_FIELDS.join(", ") + "]";
+        }
+        return null;
+      }
+
+      var contractErr = contractError();
+      if (contractErr) {
+        els.genAt.textContent = "数据契约不匹配";
+        els.statusText.textContent = "版本不兼容";
+        els.empty.hidden = false;
+        els.emptyText.textContent = contractErr + "。请重新生成 data/ 目录下的数据文件。";
+        return;
+      }
+
+      var DEPTH_COLORS = ["#0d5f4d", "#226e58", "#3f866f", "#6ba18c", "#8fb6a6"];
 
       function prep(tree) {
         var store = window.OD_TREE_DATA || {};
         var raw = store[tree.key];
-        if (!raw || !raw.n || !raw.n.length) return false;
+        if (!raw || !raw.n || !raw.n.length) return "数据文件里没有该树的内容";
         var rows = raw.n;
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i].length < REQUIRED_NODE_FIELDS || rows[i].length > NODE_FIELDS.length) {
+            return "第 " + (i + 1) + " 行有 " + rows[i].length + " 个字段，期望 " +
+              REQUIRED_NODE_FIELDS + "–" + NODE_FIELDS.length;
+          }
+        }
         var nodes = rows.map(function (r) {
-          var name = r[1] || "";
+          var name = r[F.name] || "";
           return {
-            id: String(r[0]),
+            id: String(r[F.id]),
             name: name,
-            other: r[2] || "",
-            x: r[4] || 0, y: r[5] || 0, w: r[6] || 0, h: r[7] || 0,
-            fill: r[8] || "",
+            other: r[F.other] || "",
+            x: r[F.x] || 0, y: r[F.y] || 0, w: r[F.w] || 0, h: r[F.h] || 0,
+            fill: r[F.fill] || "",
             review: name ? 0 : 1,
             reason: name ? "" : "源图为空白主题，没有文字",
             depth: 0, children: 0,
@@ -1228,8 +1261,8 @@
         var map = new Map();
         nodes.forEach(function (n) { map.set(n.id, n); });
         nodes.forEach(function (n, i) {
-          var pi = rows[i][3];
-          if (typeof pi === "number" && pi >= 0 && nodes[pi]) {
+          var pi = rows[i][F.parentIndex];
+          if (typeof pi === "number" && pi >= 0 && pi < nodes.length) {
             n._parent = nodes[pi];
             n._parent._kids.push(n);
           }
@@ -1248,7 +1281,7 @@
         tree._map = map;
         tree._roots = roots;
         tree._ready = true;
-        return true;
+        return null;
       }
 
       function current() { return DATA.trees[state.idx]; }
@@ -1278,10 +1311,10 @@
         script.src = t.data;
         script.onload = function () {
           t._loading = false;
-          var ok = prep(t);
+          var err = prep(t);
           var cbs = t._cbs;
           t._cbs = [];
-          cbs.forEach(function (f) { f(ok ? null : "数据文件里没有该树的内容"); });
+          cbs.forEach(function (f) { f(err); });
         };
         script.onerror = function () {
           t._loading = false;
@@ -1694,7 +1727,7 @@
           var flag = t.stats.inferred > 0
             ? '<span class="flag">' + t.stats.inferred + ' 条推断端点</span>'
             : '<span class="ok">结构完整</span>';
-          b.innerHTML = '<span class="fname">' + esc(t.label || stripPrefix(t.key)) + '</span>' +
+          b.innerHTML = '<span class="fname">' + esc(t.label || t.key) + '</span>' +
             '<span class="fcount">' + t.stats.nodes + '</span>' +
             '<span class="fsub">' + t.stats.edges + ' 条关系 · 深度 ' + t.stats.depth + ' · ' + flag + '</span>';
           b.addEventListener("click", function () { switchFile(i); });
@@ -1741,7 +1774,7 @@
       function updateHead() {
         var t = current();
         if (!t) return;
-        els.treeName.textContent = t.label || stripPrefix(t.key);
+        els.treeName.textContent = t.label || t.key;
         els.treeMeta.innerHTML = '<b>' + t.stats.nodes + '</b> 节点 · <b>' + t.stats.edges +
           '</b> 条关系 · 深度 <b>' + t.stats.depth + '</b> · 根 <b>' + esc(t.rootName || "—") + '</b>';
       }
@@ -1802,39 +1835,103 @@
         return parts.join(" / ") || "根节点";
       }
 
+      // 浏览器端独立重算：只从 data/ 的节点行出发，不消费清单里的统计字段。
+      // inferred / unlinked 无法由节点行还原，仍标注为生成器元数据。
+      var verifyDone = false;
+      var verifyRunning = false;
+
+      function verifyTree(t) {
+        if (!t._ready) return null;
+        var nodes = t.nodes;
+        var edges = 0, textless = 0, depth = 0, cycles = 0;
+        nodes.forEach(function (n) {
+          if (n._parent) edges++;
+          if (!n.name) textless++;
+          if (n.depth > depth) depth = n.depth;
+          var cur = n, steps = 0;
+          while (cur && steps <= nodes.length) { cur = cur._parent; steps++; }
+          if (cur) cycles++;
+        });
+        var s = t.stats || {};
+        var diffs = [];
+        [["nodes", nodes.length, s.nodes], ["edges", edges, s.edges],
+         ["roots", t._roots.length, s.roots], ["cycles", cycles, s.cycles],
+         ["depth", depth, s.depth], ["textless", textless, s.textless]
+        ].forEach(function (p) {
+          if (p[1] !== p[2]) diffs.push(p[0] + "：清单 " + p[2] + " / 实测 " + p[1]);
+        });
+        return {
+          ok: diffs.length === 0, diffs: diffs,
+          nodes: nodes.length, edges: edges, roots: t._roots.length,
+          cycles: cycles, depth: depth, textless: textless
+        };
+      }
+
+      function ensureAllTrees(cb) {
+        var left = DATA.trees.length;
+        if (!left) { cb(); return; }
+        DATA.trees.forEach(function (t, i) {
+          ensureTree(i, function () { if (--left === 0) cb(); });
+        });
+      }
+
       function renderCheck() {
+        if (!verifyDone) {
+          if (!verifyRunning) {
+            verifyRunning = true;
+            ensureAllTrees(function () {
+              verifyRunning = false;
+              verifyDone = true;
+              DATA.trees.forEach(function (t) { t._verify = verifyTree(t); });
+              renderCheck();
+            });
+          }
+          els.cards.innerHTML = '<div class="card"><b>…</b><span>正在重算</span></div>';
+          els.checkBody.innerHTML = "";
+          els.notes.innerHTML = '<div class="note"><h3>正在独立重算</h3><p>浏览器正在逐份读取 data/ 中的节点数据并重新统计结构，请稍候。</p></div>';
+          return;
+        }
+        renderCheckReady();
+      }
+
+      function renderCheckReady() {
         var trees = DATA.trees;
-        var totalNodes = 0, totalEdges = 0, okCount = 0, textless = 0, inferred = 0;
+        var totalNodes = 0, totalEdges = 0, verifiedCount = 0, textless = 0, inferred = 0;
+        var failed = [], mismatches = [];
         trees.forEach(function (t) {
-          totalNodes += t.stats.nodes;
-          totalEdges += t.stats.edges;
-          textless += t.stats.textless;
-          inferred += t.stats.inferred;
-          if (t.stats.ok) okCount++;
+          var v = t._verify;
+          totalNodes += v ? v.nodes : (t.stats.nodes || 0);
+          totalEdges += v ? v.edges : (t.stats.edges || 0);
+          textless += v ? v.textless : (t.stats.textless || 0);
+          inferred += t.stats.inferred || 0;
+          if (v && v.ok) verifiedCount++;
+          if (!v) failed.push(t.label || t.key);
+          if (v && !v.ok) mismatches.push(esc(t.label || t.key) + "：" + esc(v.diffs.join("；")));
         });
 
         els.cards.innerHTML =
           '<div class="card"><b>' + trees.length + '</b><span>份 Excel</span></div>' +
-          '<div class="card"><b>' + totalNodes.toLocaleString("zh-CN") + '</b><span>节点行</span></div>' +
-          '<div class="card"><b>' + totalEdges.toLocaleString("zh-CN") + '</b><span>父子关系</span></div>' +
-          '<div class="card"><b>' + okCount + '/' + trees.length + '</b><span>单根且无环</span></div>';
+          '<div class="card"><b>' + totalNodes.toLocaleString("zh-CN") + '</b><span>实测节点行</span></div>' +
+          '<div class="card"><b>' + totalEdges.toLocaleString("zh-CN") + '</b><span>实测父子关系</span></div>' +
+          '<div class="card"><b>' + verifiedCount + '/' + trees.length + '</b><span>实测与清单一致</span></div>';
 
         els.checkBody.innerHTML = "";
         trees.forEach(function (t, i) {
+          var v = t._verify;
           var s = t.stats;
           var tr = document.createElement("tr");
-          var verdict = s.ok
-            ? (s.inferred ? '<span class="verdict warn"><i></i>通过 · ' + s.inferred + ' 条推断</span>'
-              : '<span class="verdict"><i></i>结构完整</span>')
-            : '<span class="verdict warn"><i></i>需要检查</span>';
+          var cells = v
+            ? [v.nodes, v.edges, v.roots, v.cycles, v.depth, v.textless]
+            : [s.nodes, s.edges, s.roots, s.cycles, s.depth, s.textless];
+          var verdict = !v
+            ? '<span class="verdict warn"><i></i>无法重算</span>'
+            : v.diffs.length
+              ? '<span class="verdict warn"><i></i>' + v.diffs.length + ' 项不符</span>'
+              : (s.inferred ? '<span class="verdict warn"><i></i>实测通过 · ' + s.inferred + ' 条推断</span>'
+                            : '<span class="verdict"><i></i>实测通过</span>');
           tr.innerHTML =
-            '<td><button class="filelink" type="button" data-file="' + i + '">' + esc(t.label || stripPrefix(t.key)) + '</button></td>' +
-            '<td class="num">' + s.nodes + '</td>' +
-            '<td class="num">' + s.edges + '</td>' +
-            '<td class="num">' + s.roots + '</td>' +
-            '<td class="num">' + s.cycles + '</td>' +
-            '<td class="num">' + s.depth + '</td>' +
-            '<td class="num">' + s.textless + '</td>' +
+            '<td><button class="filelink" type="button" data-file="' + i + '">' + esc(t.label || t.key) + '</button></td>' +
+            cells.map(function (c) { return '<td class="num">' + c + '</td>'; }).join("") +
             '<td class="num">' + s.inferred + '</td>' +
             '<td class="num">' + s.unlinked + '</td>' +
             '<td>' + verdict + '</td>';
@@ -1842,21 +1939,27 @@
         });
 
         var issues = [];
-        issues.push('<div class="note ok"><h3>边数与节点数对得上</h3><p>' + okCount + ' 份导图都是 节点数 − 1 条父子关系，且只有一个根节点，没有环。</p></div>');
+        if (mismatches.length) {
+          issues.push('<div class="note warn"><h3>' + mismatches.length + ' 份导图的实测统计与清单不符</h3><p>' + mismatches.join('<br>') + '</p></div>');
+        } else if (failed.length) {
+          issues.push('<div class="note warn"><h3>' + failed.length + ' 份导图无法重算</h3><p>' + esc(failed.join("、")) + ' 的数据文件载入失败，表中这些行仍显示清单值。</p></div>');
+        } else {
+          issues.push('<div class="note ok"><h3>浏览器端独立重算通过</h3><p>' + trees.length + ' 份导图的节点数、边数、根数、环数、深度与无文字节点数均与清单一致。重算只读取 data/ 的节点行，不依赖清单里的统计字段。</p></div>');
+        }
         if (inferred) {
           var details = [];
           trees.forEach(function (t) {
             (t.inferredList || []).forEach(function (e) {
-              details.push((t.label || stripPrefix(t.key)) + ' · #' + e.s + ' → ' + e.t +
+              details.push(esc(t.label || t.key) + ' · #' + esc(e.s) + ' → ' + esc(e.t) +
                 '（' + esc(e.sn || "?") + ' → ' + esc(e.tn || "?") + '，' + esc(e.why) + '）');
             });
           });
-          issues.push('<div class="note warn"><h3>' + inferred + ' 条端点靠坐标推断</h3><p>' + details.join('<br>') + '</p></div>');
+          issues.push('<div class="note warn"><h3>' + inferred + ' 条端点靠坐标推断（生成器元数据）</h3><p>' + details.join('<br>') + '</p></div>');
         }
         if (textless) {
           issues.push('<div class="note warn"><h3>' + textless + ' 个节点没有文字</h3><p>源图里就是空白占位主题，已在画布上画成空心点，并在各 Excel 的 <span class="mono">node</span> 表里标为待核对。它们仍然占一行、参与树结构。</p></div>');
         }
-        issues.push('<div class="note"><h3>重绘口径</h3><p>节点取自 <span class="mono">node</span> 表的每一行；父子关系只取 <span class="mono">relation</span> 表中以「父子」开头的行；位置取自 <span class="mono">layout</span> 表。切换「原始坐标」可以直接和源图版式对照。</p></div>');
+        issues.push('<div class="note"><h3>重绘口径</h3><p>节点取自 <span class="mono">node</span> 表的每一行；父子关系只取 <span class="mono">relation</span> 表中以「父子」开头的行；位置取自 <span class="mono">layout</span> 表。切换「原始坐标」可以直接和源图版式对照。「推断端点」与「未连线」两列来自生成器元数据，浏览器端无法从节点行还原，因此不参与独立重算。</p></div>');
         els.notes.innerHTML = issues.join("");
 
         var links = els.checkBody.querySelectorAll("[data-file]");
