@@ -41,18 +41,7 @@ SOURCES = [
     ("magnoliophyta", "Magnoliophyta", "Magnoliophyta.xlsx"),
 ]
 
-# Excel 列一律按表头名定位。diagram 的统计列名与内部键名不同，单独做映射。
-DIAGRAM_STATS = {
-    "nodes": "nodes",
-    "edges": "tree_edges",
-    "roots": "roots",
-    "cycles": "cycles",
-    "textless": "textless_nodes",
-    "inferred": "inferred_endpoints",
-    "unlinked": "unlinked_lines",
-    "depth": "max_depth",
-    "ok": "tree_ok",
-}
+# Excel 列一律按表头名定位，映射表在 data/schema.js 的 sources 里，本文件不另存一份。
 
 
 def cell_text(cell: ET.Element) -> str:
@@ -114,6 +103,27 @@ def read_schema(path: Path) -> dict[str, Any]:
             raise ValueError(f"可选字段必须位于 nodeFields 末尾：{name}")
     if not schema.get("version"):
         raise ValueError("schema.js 未声明 version")
+
+    # requiredFields 是页面渲染所需的字段子集；契约没声明时按“非可选字段”推导。
+    required = schema.get("requiredFields")
+    if required is None:
+        required = [name for name in fields if name not in optional]
+    else:
+        for name in required:
+            if name not in fields:
+                raise ValueError(f"必需字段 {name} 不在 nodeFields 中")
+        for name in optional:
+            if name in required:
+                raise ValueError(f"字段 {name} 同时被声明为必需与可选")
+    schema["requiredFields"] = required
+
+    # sources 是 Excel 表头名 → 契约字段的映射，生成器按它定位列，不再硬编码表头。
+    sources = schema.get("sources")
+    if not sources:
+        raise ValueError("schema.js 未声明 sources（Excel 列映射）")
+    for sheet in ("node", "layout", "relation", "diagram"):
+        if sheet not in sources:
+            raise ValueError(f"schema.js 的 sources 缺少 {sheet} 表的列映射")
     return schema
 
 
@@ -133,30 +143,31 @@ def build_tree(
     key: str, label: str, xlsx: Path, schema: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     sheets = read_sheets(xlsx)
+    src = schema["sources"]
     node_cols = index_by_header(sheets["node"])
     rel_cols = index_by_header(sheets["relation"])
     lay_cols = index_by_header(sheets["layout"])
     dia_cols = index_by_header(sheets["diagram"])
     node_rows = sheets["node"][1:]
-    layout = {row[lay_cols["node_id"]]: row for row in sheets["layout"][1:]}
-    index = {row[node_cols["node_id"]]: i for i, row in enumerate(node_rows)}
+    layout = {row[lay_cols[src["layout"]["id"]]]: row for row in sheets["layout"][1:]}
+    index = {row[node_cols[src["node"]["id"]]]: i for i, row in enumerate(node_rows)}
 
     parent_id: dict[str, str] = {}
     inferred: list[dict[str, str]] = []
     for row in sheets["relation"][1:]:
-        if not row[rel_cols["type"]].startswith("父子"):
+        if not row[rel_cols[src["relation"]["type"]]].startswith("父子"):
             continue
-        source = row[rel_cols["source_id"]]
-        target = row[rel_cols["target_id"]]
+        source = row[rel_cols[src["relation"]["source"]]]
+        target = row[rel_cols[src["relation"]["target"]]]
         parent_id[target] = source
-        if row[rel_cols["needs_review"]] == "1":
+        if row[rel_cols[src["relation"]["review"]]] == "1":
             inferred.append(
                 {
                     "s": source,
                     "t": target,
-                    "sn": row[rel_cols["source_name"]],
-                    "tn": row[rel_cols["target_name"]],
-                    "why": row[rel_cols["review_reason"]],
+                    "sn": row[rel_cols[src["relation"]["sourceName"]]],
+                    "tn": row[rel_cols[src["relation"]["targetName"]]],
+                    "why": row[rel_cols[src["relation"]["reason"]]],
                 }
             )
 
@@ -164,7 +175,7 @@ def build_tree(
     root_id = ""
     root_name = ""
     for row in node_rows:
-        nid = row[node_cols["node_id"]]
+        nid = row[node_cols[src["node"]["id"]]]
         pid = parent_id.get(nid)
         parent_index = index.get(pid, -1)
         if nid not in layout:
@@ -172,22 +183,24 @@ def build_tree(
         pos = layout[nid]
         values = {
             "id": nid,
-            "name": row[node_cols["name"]],
-            "other": row[node_cols["other_text"]],
+            "name": row[node_cols[src["node"]["name"]]],
+            "other": row[node_cols[src["node"]["other"]]],
             "parentIndex": parent_index,
             # round() 为银行家舍入，与历史产物一致；不要改成 floor(v + 0.5)。
-            "x": round(float(pos[lay_cols["x"]])),
-            "y": round(float(pos[lay_cols["y"]])),
-            "w": round(float(pos[lay_cols["w"]])),
-            "h": round(float(pos[lay_cols["h"]])),
-            "fill": row[node_cols["fill"]],
+            "x": round(float(pos[lay_cols[src["layout"]["x"]]])),
+            "y": round(float(pos[lay_cols[src["layout"]["y"]]])),
+            "w": round(float(pos[lay_cols[src["layout"]["w"]]])),
+            "h": round(float(pos[lay_cols[src["layout"]["h"]]])),
+            "fill": row[node_cols[src["node"]["fill"]]],
         }
         rows.append(build_row(schema, values))
         if parent_index == -1 and not root_id:
             root_id, root_name = nid, values["name"]
 
     d = sheets["diagram"][1]
-    stats = {name: int(d[dia_cols[column]]) for name, column in DIAGRAM_STATS.items()}
+    stats = {
+        name: int(d[dia_cols[column]]) for name, column in src["diagram"].items()
+    }
     payload = {"n": rows, "i": inferred}
     entry = {
         "key": key,
@@ -207,19 +220,22 @@ def validate(
 ) -> None:
     """交叉校验导出的节点行与 Excel 的 diagram 统计。"""
     rows = payload["n"]
-    full = len(schema["nodeFields"])
-    required = full - len(schema.get("optionalFields", []))
+    fields = schema["nodeFields"]
+    full = len(fields)
+    required = len(schema["requiredFields"])
+    # 字段下标从契约推导，不写死 row[1] / row[3] 这类位置。
+    idx = {name: i for i, name in enumerate(fields)}
     problems: list[str] = []
     for i, row in enumerate(rows, 1):
         if not (required <= len(row) <= full):
             problems.append(f"第 {i} 行字段数为 {len(row)}")
-        pi = row[3]
+        pi = row[idx["parentIndex"]]
         if pi != -1 and not (0 <= pi < len(rows)):
             problems.append(f"第 {i} 行 parentIndex={pi} 越界")
 
-    roots = sum(1 for row in rows if row[3] == -1)
-    edges = sum(1 for row in rows if row[3] != -1)
-    textless = sum(1 for row in rows if not row[1])
+    roots = sum(1 for row in rows if row[idx["parentIndex"]] == -1)
+    edges = sum(1 for row in rows if row[idx["parentIndex"]] != -1)
+    textless = sum(1 for row in rows if not row[idx["name"]])
     if roots != 1:
         problems.append(f"根数为 {roots}，应为 1")
     if edges != len(rows) - 1:
@@ -227,17 +243,17 @@ def validate(
 
     children: list[list[int]] = [[] for _ in rows]
     for i, row in enumerate(rows):
-        if row[3] != -1:
-            children[row[3]].append(i)
-    root = next((i for i, row in enumerate(rows) if row[3] == -1), None)
+        if row[idx["parentIndex"]] != -1:
+            children[row[idx["parentIndex"]]].append(i)
+    root = next((i for i, row in enumerate(rows) if row[idx["parentIndex"]] == -1), None)
     depth = 0
     cycles = 0
     # 显式环检测：沿父链回溯回到自身即为环
     for i in range(len(rows)):
         cur = i
         steps = 0
-        while rows[cur][3] != -1 and steps <= len(rows):
-            cur = rows[cur][3]
+        while rows[cur][idx["parentIndex"]] != -1 and steps <= len(rows):
+            cur = rows[cur][idx["parentIndex"]]
             steps += 1
             if cur == i:
                 cycles = 1
@@ -313,6 +329,7 @@ def render_manifest_js(
         "version": schema["version"],
         "schema": {
             "nodeFields": schema["nodeFields"],
+            "requiredFields": schema["requiredFields"],
             "optionalFields": schema.get("optionalFields", []),
         },
         "trees": entries,

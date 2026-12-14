@@ -5,32 +5,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>系统发育树 · 从 Excel 重绘核对</title>
+  <link rel="stylesheet" href="theme.css">
   <style>
-    :root {
-      --paper: #f4f6f5;
-      --panel: #fbfcfb;
-      --panel-2: #eef2f0;
-      --ink: #15211e;
-      --ink-2: #3c4a46;
-      --muted: #5e6c67;
-      --line: #d7dedb;
-      --line-soft: #e6ebe9;
-      --accent: #0d5f4d;
-      --depth-1: #0d5f4d;
-      --depth-2: #226e58;
-      --depth-3: #3f866f;
-      --depth-4: #6ba18c;
-      --depth-5: #8fb6a6;
-      --accent-2: #2c7d66;
-      --accent-soft: #e2eeea;
-      --warn: #8a5310;
-      --warn-soft: #f6ecdb;
-      --ok: #1c6a4e;
-      --danger: #9b2c2c;
-      --shadow: 0 10px 30px rgba(18, 32, 28, .12);
-      --r: 4px;
-    }
-
     * {
       box-sizing: border-box
     }
@@ -48,7 +24,7 @@
       margin: 0;
       background: var(--paper);
       color: var(--ink);
-      font: 14px/1.55 "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+      font: 14px/1.55 var(--font-ui);
       -webkit-font-smoothing: antialiased;
       display: grid;
       grid-template-rows: auto minmax(0, 1fr);
@@ -84,7 +60,7 @@
 
     .brand h1 {
       margin: 0;
-      font-family: Georgia, "Songti SC", "Source Han Serif SC", serif;
+      font-family: var(--font-serif);
       font-size: 19px;
       font-weight: 600;
       letter-spacing: .01em;
@@ -128,6 +104,17 @@
       height: 7px;
       border-radius: 50%;
       background: var(--ok)
+    }
+
+    /* 告警态：主题文件缺失等配置问题 */
+    .status-chip.warn {
+      border-color: var(--warn-line);
+      background: var(--warn-soft);
+      color: var(--warn)
+    }
+
+    .status-chip.warn .dot {
+      background: var(--warn)
     }
 
     .app {
@@ -183,7 +170,7 @@
     }
 
     .search input::placeholder {
-      color: #93a19d
+      color: var(--muted-2)
     }
 
     .search-meta {
@@ -350,7 +337,7 @@
 
     .tree-title h2 {
       margin: 0;
-      font-family: Georgia, "Songti SC", "Source Han Serif SC", serif;
+      font-family: var(--font-serif);
       font-size: 22px;
       font-weight: 600;
       line-height: 1.2;
@@ -391,14 +378,14 @@
 
     .btn:hover {
       background: var(--accent-soft);
-      border-color: #bcd3cc;
+      border-color: var(--line-hover);
       color: var(--ink)
     }
 
     .btn[aria-pressed="true"] {
       background: var(--accent);
       border-color: var(--accent);
-      color: #fff
+      color: var(--on-accent)
     }
 
     .btn.ghost {
@@ -449,7 +436,7 @@
       gap: 14px;
       align-items: center;
       flex-wrap: wrap;
-      background: rgba(244, 246, 245, .86);
+      background: var(--paper-glass);
       padding: 3px 6px;
       border-radius: 3px
     }
@@ -472,7 +459,7 @@
     .zoomval {
       font-variant-numeric: tabular-nums;
       letter-spacing: .02em;
-      background: rgba(244, 246, 245, .86);
+      background: var(--paper-glass);
       padding: 3px 6px;
       border-radius: 3px
     }
@@ -490,7 +477,7 @@
     }
 
     .empty h3 {
-      font-family: Georgia, "Songti SC", serif;
+      font-family: var(--font-serif-plain);
       font-size: 20px;
       color: var(--ink);
       margin: 0
@@ -543,7 +530,7 @@
 
     .insp-name {
       margin: 8px 0 2px;
-      font-family: Georgia, "Songti SC", "Source Han Serif SC", serif;
+      font-family: var(--font-serif);
       font-size: 23px;
       line-height: 1.22;
       overflow-wrap: anywhere;
@@ -576,14 +563,14 @@
     }
 
     .chip.warn {
-      border-color: #e3cda8;
+      border-color: var(--warn-line);
       background: var(--warn-soft);
       color: var(--warn)
     }
 
     .chip.ok {
-      border-color: #bcd8cb;
-      background: #e8f2ed;
+      border-color: var(--ok-line);
+      background: var(--ok-soft);
       color: var(--ok)
     }
 
@@ -625,7 +612,7 @@
     }
 
     .path .sep {
-      color: #a9b5b1
+      color: var(--muted-3)
     }
 
     .path .cur {
@@ -654,7 +641,7 @@
       display: inline-block;
       width: 10px;
       height: 10px;
-      border: 1px solid rgba(0, 0, 0, .18);
+      border: 1px solid var(--swatch-line);
       border-radius: 2px;
       vertical-align: -2px;
       margin-right: 6px
@@ -694,7 +681,7 @@
     }
 
     .mono {
-      font-family: "Cascadia Mono", Consolas, "SF Mono", monospace;
+      font-family: var(--font-mono);
       font-size: 11.5px
     }
 
@@ -720,7 +707,7 @@
 
     .check-lead h2 {
       margin: 0 0 6px;
-      font-family: Georgia, "Songti SC", serif;
+      font-family: var(--font-serif-plain);
       font-size: 24px;
       font-weight: 600;
     }
@@ -750,7 +737,7 @@
       font-size: 24px;
       line-height: 1.1;
       font-variant-numeric: tabular-nums;
-      font-family: Georgia, serif;
+      font-family: var(--font-serif-min);
       font-weight: 600
     }
 
@@ -869,11 +856,11 @@
     }
 
     .note.warn {
-      border-color: #d9b57f
+      border-color: var(--warn-frame)
     }
 
     .note.ok {
-      border-color: #9cc4b2
+      border-color: var(--ok-frame)
     }
 
     .insp-close {
@@ -925,7 +912,7 @@
         display: block;
         position: fixed;
         inset: 58px 0 0 0;
-        background: rgba(15, 25, 22, .22);
+        background: var(--scrim);
         z-index: 20
       }
     }
@@ -1212,11 +1199,13 @@
       // parentIndex 是父节点在 n 数组中的下标，-1 表示根；optionalFields 里的列可缺省，
       // 且必须位于字段表末尾，缺省时按尾部省略处理。
       const SCHEMA = window.TREE_SCHEMA || null;
-      const DEFAULT_NODE_FIELDS = ["id", "name", "other", "parentIndex", "x", "y", "w", "h", "fill"];
       const DECLARED = SCHEMA || MANIFEST.schema || null;
-      const NODE_FIELDS = (DECLARED && DECLARED.nodeFields) || DEFAULT_NODE_FIELDS;
-      const OPTIONAL_FIELDS = (DECLARED && DECLARED.optionalFields) || ["fill"];
-      const REQUIRED_NODE_FIELDS = NODE_FIELDS.length - OPTIONAL_FIELDS.length;
+      const NODE_FIELDS = (DECLARED && DECLARED.nodeFields) || [];
+      const OPTIONAL_FIELDS = (DECLARED && DECLARED.optionalFields) || [];
+      // 渲染所需的必需字段由契约声明；契约未声明时退化为“非可选字段”。
+      const REQUIRED_FIELDS = (DECLARED && DECLARED.requiredFields) ||
+        NODE_FIELDS.filter(function (k) { return OPTIONAL_FIELDS.indexOf(k) < 0; });
+      const REQUIRED_NODE_FIELDS = REQUIRED_FIELDS.length;
       const SUPPORTED_VERSION = (DECLARED && DECLARED.version) || MANIFEST.version;
       const F = {};
       NODE_FIELDS.forEach(function (key, i) { F[key] = i; });
@@ -1229,7 +1218,7 @@
             MANIFEST.schema.nodeFields.join("|") !== SCHEMA.nodeFields.join("|")) {
           return "data/schema.js 与 data/manifest.js 的字段契约不一致";
         }
-        const missing = DEFAULT_NODE_FIELDS.filter(function (k) {
+        const missing = REQUIRED_FIELDS.filter(function (k) {
           return NODE_FIELDS.indexOf(k) < 0;
         });
         if (missing.length) return "字段契约缺少必需列：" + missing.join(", ");
@@ -1249,10 +1238,45 @@
         return;
       }
 
-      // 深度配色只在 CSS 里定义一份，JS 读变量，避免两处维护。
-      const DEPTH_COLORS = ["--depth-1", "--depth-2", "--depth-3", "--depth-4", "--depth-5"].map(function (name) {
-        return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-      });
+      // 主题变量只在 theme.css 里定义一份：CSS 用 var() 引用，Canvas 用这里读取。
+      // theme.css 缺失时变量全为空，Canvas 会保留上一次的非法颜色，故内置一份兜底值。
+      const THEME_FALLBACK = {
+        depth: ["#0d5f4d", "#226e58", "#3f866f", "#6ba18c", "#8fb6a6"],
+        accent: "#0d5f4d",
+        ink: "#15211e",
+        font: '"Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+        link: "rgba(21,33,30,.26)",
+        empty: "rgba(106,120,116,.75)",
+        emptyText: "rgba(106,120,116,.9)",
+        match: "#b07a24",
+        labelBg: "rgba(226,238,234,.92)",
+        badgeBg: "rgba(13,95,77,.1)",
+        badgeText: "#0d5f4d"
+      };
+      function readTheme() {
+        const cs = getComputedStyle(document.documentElement);
+        const v = function (name) { return cs.getPropertyValue(name).trim(); };
+        const pick = function (name, fallback) { return v(name) || fallback; };
+        return {
+          depth: ["--depth-1", "--depth-2", "--depth-3", "--depth-4", "--depth-5"]
+            .map(function (n, i) { return pick(n, THEME_FALLBACK.depth[i]); }),
+          accent: pick("--accent", THEME_FALLBACK.accent),
+          ink: pick("--ink", THEME_FALLBACK.ink),
+          font: pick("--font-canvas", THEME_FALLBACK.font),
+          link: pick("--canvas-link", THEME_FALLBACK.link),
+          empty: pick("--canvas-empty", THEME_FALLBACK.empty),
+          emptyText: pick("--canvas-empty-text", THEME_FALLBACK.emptyText),
+          match: pick("--canvas-match", THEME_FALLBACK.match),
+          labelBg: pick("--canvas-label-bg", THEME_FALLBACK.labelBg),
+          badgeBg: pick("--canvas-badge-bg", THEME_FALLBACK.badgeBg),
+          badgeText: pick("--canvas-badge-text", THEME_FALLBACK.badgeText)
+        };
+      }
+      const THEME = readTheme();
+      const DEPTH_COLORS = THEME.depth;
+      // 主题文件缺失会让整页失去配色，属于配置问题，需要明确告知而不是静默降级。
+      const THEME_MISSING = !getComputedStyle(document.documentElement)
+        .getPropertyValue("--accent").trim();
 
       // 节点尺寸缺省值：坐标模式的命中区与连线端点共用同一组常量。
       const NODE_W = 40;
@@ -1379,7 +1403,8 @@
 
       function setLoading(on) {
         els.loadState.hidden = !on;
-        if (on) { els.empty.hidden = true; }
+        // 主题缺失时 empty 面板承载提示文案，不能被加载态覆盖掉。
+        if (on && !THEME_MISSING) { els.empty.hidden = true; }
       }
 
       function layoutTidy(tree) {
@@ -1468,7 +1493,7 @@
 
       function measureLabels(vis) {
         ctx.save();
-        ctx.font = "12px 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
+        ctx.font = "12px " + THEME.font;
         vis.forEach(function (n) {
           const text = n.name || "";
           if (!text) { n._label = ""; n._labelW = 0; return; }
@@ -1549,7 +1574,7 @@
         const matchSet = new Set(state.matches);
 
         // links
-        ctx.strokeStyle = "rgba(21,33,30,.26)";
+        ctx.strokeStyle = THEME.link;
         ctx.lineWidth = 1 / v.k;
         ctx.lineCap = "round";
         ctx.beginPath();
@@ -1585,7 +1610,7 @@
           if (!n.name) {
             ctx.beginPath();
             ctx.arc(n._px, n._py, Math.max(3.4, 2.4 / v.k), 0, Math.PI * 2);
-            ctx.strokeStyle = "rgba(106,120,116,.75)";
+            ctx.strokeStyle = THEME.empty;
             ctx.lineWidth = 1.1 / v.k;
             ctx.stroke();
           } else {
@@ -1598,7 +1623,7 @@
           if (isMatch) {
             ctx.beginPath();
             ctx.arc(n._px, n._py, r + 4.2 / v.k, 0, Math.PI * 2);
-            ctx.strokeStyle = "#b07a24";
+            ctx.strokeStyle = THEME.match;
             ctx.lineWidth = 1.6 / v.k;
             ctx.stroke();
           }
@@ -1614,16 +1639,16 @@
           if (!n._label && (isSel || isHover)) showLabel = true;
           if (showLabel) {
             const labelText = n._label || "未命名";
-            ctx.font = (isSel ? "600 " : "") + "12px 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
+            ctx.font = (isSel ? "600 " : "") + "12px " + THEME.font;
             ctx.textBaseline = "middle";
             const lw = n._labelW || ctx.measureText(labelText).width;
             if (isHover || isSel) {
-              ctx.fillStyle = "rgba(226,238,234,.92)";
+              ctx.fillStyle = THEME.labelBg;
               roundRect(n._px + 7, n._py - 10, lw + 12, 20, 3);
               ctx.fill();
             }
-            ctx.fillStyle = n.name ? (isSel ? "#0d5f4d" : "#15211e") : "rgba(106,120,116,.9)";
-            if (!n.name) ctx.font = "italic 11.5px 'Segoe UI','PingFang SC',sans-serif";
+            ctx.fillStyle = n.name ? (isSel ? THEME.accent : THEME.ink) : THEME.emptyText;
+            if (!n.name) ctx.font = "italic 11.5px " + THEME.font;
             ctx.fillText(labelText, n._px + 12, n._py + 0.5);
           }
 
@@ -1633,14 +1658,14 @@
             const bx = n._px + (n._label ? n._labelW : (n.name ? 0 : 4)) + 18;
             const by = n._py;
             const txt = "+" + n._kids.length;
-            ctx.font = "10.5px 'Segoe UI','PingFang SC',sans-serif";
+            ctx.font = "10.5px " + THEME.font;
             const tw = ctx.measureText(txt).width;
             const boxW = tw + 10;
             if (labelVisible || isSel || isHover) {
-              ctx.fillStyle = "rgba(13,95,77,.1)";
+              ctx.fillStyle = THEME.badgeBg;
               roundRect(bx - 2, by - 8, boxW, 16, 3);
               ctx.fill();
-              ctx.fillStyle = "#0d5f4d";
+              ctx.fillStyle = THEME.badgeText;
               ctx.textBaseline = "middle";
               ctx.fillText(txt, bx + 3, by + 0.5);
             }
@@ -1831,7 +1856,8 @@
         els.results.hidden = true;
         els.results.innerHTML = "";
         els.searchMeta.textContent = "";
-        els.empty.hidden = true;
+        // 主题缺失时 empty 面板承载提示文案，切换文件不应把它藏掉。
+        if (!THEME_MISSING) { els.empty.hidden = true; }
         document.getElementById("btnCoord").setAttribute("aria-pressed", "false");
         state.layout = null;
         draw();
@@ -2215,6 +2241,15 @@
 
       // boot
       els.genAt.textContent = "数据生成于 " + (DATA.generatedAt || "—");
+      if (THEME_MISSING) {
+        // theme.css 缺失：页面会用内置兜底色继续工作，但配色不完整，需要明确告知。
+        els.statusText.textContent = "缺少 theme.css，已用兜底配色";
+        els.statusText.parentElement.classList.add("warn");
+        els.empty.hidden = false;
+        els.emptyText.textContent =
+          "没有找到 theme.css，页面已用内置兜底配色继续显示，但配色与设计稿不一致。" +
+          "请把 theme.css 与 trees.html 放在同一目录（见 README.md）。";
+      }
       renderFiles();
       renderCheck();
       resizeCanvas();

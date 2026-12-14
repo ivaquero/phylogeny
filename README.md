@@ -5,10 +5,11 @@
 ## 目录
 
 - `*.xlsx` — 源数据，每份含 4 张表：`diagram`（统计）、`node`、`relation`、`layout`
-- `data/schema.js` — **手写的契约真源**：版本、字段名与顺序、可选列
+- `data/schema.js` — **手写的契约真源**：版本、字段名与顺序、必需/可选列、Excel 表头映射
 - `tools/generate_data.py` — 导出脚本，仅用 Python 3.8+ 标准库
 - `data/*.js` — 生成物（`data/<key>.js` 为节点数据，`data/manifest.js` 为清单），浏览器按文件懒加载
-- `trees.html` — 单文件界面（内联 CSS/JS）
+- `theme.css` — **主题变量真源**：颜色、字体、阴影；页面样式与画布绘制共用
+- `trees.html` — 界面（内联结构与脚本，外链 `theme.css`）
 
 ## 重新生成
 
@@ -41,6 +42,7 @@ flowchart LR
   B --> D["data/manifest.js<br/>version + schema 副本 + stats"]
   C --> E
   D --> E
+  T["theme.css<br/>主题变量真源"] --> E
 ```
 
 ## 数据契约
@@ -56,9 +58,30 @@ flowchart LR
 | 4–7 | `x` / `y` / `w` / `h` | 坐标与尺寸，取整后写入 |
 | 8 | `fill` | 可选列，8 位 hex 颜色 |
 
-`optionalFields` 里的列可缺省，且必须位于字段表末尾，因此行长为 8 或 9。父关系只取 `relation` 表中以「父子」开头的行；坐标取自 `layout` 表；取整沿用历史口径 `round()`（银行家舍入），不要改成 `floor(v + 0.5)`。
+`schema.js` 的四个字段：
 
-生成器读 Excel 时一律按**表头名**定位列，表头改名会立刻报错而不是静默错位。版本不匹配、字段契约不符、行长越界、父子成环或断链，页面与脚本都会显式拒绝。
+| 字段 | 作用 |
+|---|---|
+| `version` | 数据格式版本；页面只接受与契约一致的版本 |
+| `nodeFields` | 节点行的字段名与顺序，即上表的下标 |
+| `requiredFields` | 渲染所需的必需字段；缺任一项页面直接报错 |
+| `optionalFields` | 可缺省的字段，必须位于字段表末尾，因此行长为 8 或 9 |
+| `sources` | Excel 表头名 → 契约字段的映射；生成器据此定位列，不再硬编码表头 |
+
+生成器与页面读同一份契约：生成器按 `sources` 定位 Excel 列、按 `nodeFields` 拼装行、按 `requiredFields` 校验行长；页面按 `nodeFields` 建立字段下标映射。两侧都不再另存字段清单。
+
+父关系只取 `relation` 表中以「父子」开头的行；坐标取自 `layout` 表；取整沿用历史口径 `round()`（银行家舍入），不要改成 `floor(v + 0.5)`。
+
+版本不匹配、字段契约不符、行长越界、父子成环或断链，页面与脚本都会显式拒绝。
+
+## 主题变量
+
+`theme.css` 是颜色、字体、阴影的唯一来源，是纯声明文件，不含任何选择器规则。
+
+- 页面样式用 `var(--token)` 引用；
+- 画布绘制由 `trees.html` 的 `readTheme()` 读取同一批变量，`--canvas-*` 一组专供 Canvas 使用。
+
+改动配色只需编辑 `theme.css`，不必触碰 `trees.html`。若 `theme.css` 缺失，页面会用内置兜底色继续工作，同时在状态栏给出明确提示，不会静默失色。
 
 ## 核对表
 

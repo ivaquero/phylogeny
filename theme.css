@@ -1,0 +1,88 @@
+/* 主题变量：颜色、字体、阴影的唯一来源。
+ *
+ * 页面样式与 Canvas 绘制共用这一份定义：
+ *   - CSS 里用 var(--token) 引用；
+ *   - JS 里用 getComputedStyle(document.documentElement)
+ *     .getPropertyValue("--token") 读取（见 trees.html 的 readTheme）。
+ *
+ * 改动配色只动本文件，无需触碰 trees.html。
+ * 注意：本文件是纯声明，不含任何选择器规则。
+ */
+
+:root {
+  /* 底色与面板 */
+  --paper: #f4f6f5;
+  --panel: #fbfcfb;
+  --panel-2: #eef2f0;
+  /* 半透明纸色：浮层与提示条用 */
+  --paper-glass: rgba(244, 246, 245, .86);
+  /* 遮罩层 */
+  --scrim: rgba(15, 25, 22, .22);
+
+  /* 文字 */
+  --ink: #15211e;
+  --ink-2: #3c4a46;
+  --muted: #5e6c67;
+  /* 更浅的辅助文字：占位符、分隔符 */
+  --muted-2: #93a19d;
+  --muted-3: #a9b5b1;
+  /* 反白文字：深色底上的前景 */
+  --on-accent: #fff;
+
+  /* 描边 */
+  --line: #d7dedb;
+  --line-soft: #e6ebe9;
+  /* 悬停态描边 */
+  --line-hover: #bcd3cc;
+  /* 色块边框 */
+  --swatch-line: rgba(0, 0, 0, .18);
+
+  /* 主色 */
+  --accent: #0d5f4d;
+  /* 主色的次级档：预留，当前未引用 */
+  --accent-2: #2c7d66;
+  --accent-soft: #e2eeea;
+
+  /* 树深度配色：画布节点按层级取色，从深到浅 */
+  --depth-1: #0d5f4d;
+  --depth-2: #226e58;
+  --depth-3: #3f866f;
+  --depth-4: #6ba18c;
+  --depth-5: #8fb6a6;
+
+  /* 状态色 */
+  --warn: #8a5310;
+  --warn-soft: #f6ecdb;
+  --warn-line: #e3cda8;
+  /* 提示框描边：比 chip 的更明显 */
+  --warn-frame: #d9b57f;
+  --ok: #1c6a4e;
+  --ok-soft: #e8f2ed;
+  --ok-line: #bcd8cb;
+  /* 提示框描边：比 chip 的更明显 */
+  --ok-frame: #9cc4b2;
+  /* 危险操作色：预留，当前未引用 */
+  --danger: #9b2c2c;
+
+  /* 阴影与圆角 */
+  --shadow: 0 10px 30px rgba(18, 32, 28, .12);
+  --r: 4px;
+
+  /* 字体 */
+  --font-ui: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: Georgia, "Songti SC", "Source Han Serif SC", serif;
+  --font-serif-plain: Georgia, "Songti SC", serif;
+  --font-serif-min: Georgia, serif;
+  --font-mono: "Cascadia Mono", Consolas, "SF Mono", monospace;
+  /* 画布标签用：字号由 JS 拼接 */
+  --font-canvas: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+
+  /* Canvas 绘制专用：JS 通过 readTheme() 读取 */
+  --canvas-link: rgba(21, 33, 30, .26);
+  --canvas-empty: rgba(106, 120, 116, .75);
+  --canvas-empty-text: rgba(106, 120, 116, .9);
+  --canvas-match: #b07a24;
+  --canvas-label-bg: rgba(226, 238, 234, .92);
+  --canvas-badge-bg: rgba(13, 95, 77, .1);
+  --canvas-badge-text: #0d5f4d;
+}
