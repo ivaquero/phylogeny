@@ -1,11 +1,12 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "strict": false,
-    "noImplicitOverride": false,
-    "noEmitOnError": false,
+    "strict": true,
+    "noImplicitOverride": true,
+    "noEmitOnError": true,
+    "lib": ["ES2022", "DOM"],
     "types": []
   },
-  "include": ["src/app.ts", "src/globals.d.ts"],
+  "include": ["src/app.ts", "src/globals.d.ts", "src/core.ts"],
   "exclude": []
 }

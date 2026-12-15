@@ -20,7 +20,8 @@ interface Inferred {
   why: string;
 }
 
-interface TreeEntry {
+/** 清单里的条目：只有 manifest.js 实际提供的字段。 */
+interface TreeEntryBase {
   key: string;
   label: string;
   file: string;
@@ -29,13 +30,17 @@ interface TreeEntry {
   rootName: string;
   stats: Stats;
   inferredList: Inferred[];
-  _ready?: boolean;
-  _loading?: boolean;
-  _cbs?: Array<(err: string | null) => void>;
+}
+
+/** 运行时条目：在清单字段之上补齐懒加载与结构诊断字段。 */
+interface TreeEntry extends TreeEntryBase {
+  _ready: boolean;
+  _loading: boolean;
+  _cbs: Array<(err: string | null) => void>;
   _loadError?: string | null;
-  nodes?: TreeNode[];
-  _map?: Map<string, TreeNode>;
-  _roots?: TreeNode[];
+  nodes: TreeNode[];
+  _map: Map<string, TreeNode>;
+  _roots: TreeNode[];
   _structure?: { roots: number; cycles: number; unreachable: number; broken: number };
   _verify?: VerifyResult | null;
 }
@@ -44,7 +49,7 @@ interface Manifest {
   generatedAt: string;
   version: number;
   schema: TreeSchema;
-  trees: TreeEntry[];
+  trees: TreeEntryBase[];
 }
 
 interface TreeNode {
@@ -68,8 +73,9 @@ interface TreeNode {
   _cycle: boolean;
   _broken: boolean;
   _pd?: number;
-  _px?: number;
-  _py?: number;
+  /** 布局阶段赋值；创建节点时初始化为 0，未布局前不参与绘制。 */
+  _px: number;
+  _py: number;
 }
 
 interface VerifyResult {
@@ -84,7 +90,11 @@ interface VerifyResult {
 }
 
 interface Window {
-  TREE_SCHEMA: TreeSchema;
-  TREE_MANIFEST: Manifest;
+  TREE_SCHEMA?: TreeSchema;
+  TREE_MANIFEST?: Manifest;
   OD_TREE_DATA: Record<string, { n: Array<Array<string | number>>; i: Inferred[] }>;
+  /** 浏览器端启动成功；trees.html 的兜底脚本据此判断是否需要显示失败面板。 */
+  PHY_BOOTED?: boolean;
+  /** 浏览器端已自行给出失败原因（缺数据、契约不兼容等）；非空时不再显示兜底文案。 */
+  PHY_ERROR?: string;
 }

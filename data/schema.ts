@@ -28,4 +28,4 @@ const TREE_SCHEMA: TreeSchema = {
   }
 };
 
-window.TREE_SCHEMA = TREE_SCHEMA;
+(globalThis as typeof globalThis & { TREE_SCHEMA: TreeSchema }).TREE_SCHEMA = TREE_SCHEMA;

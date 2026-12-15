@@ -4,6 +4,10 @@
   "private": true,
   "description": "系统发育导图",
   "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=22.2.0",
+    "pnpm": ">=12"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.web.json",
     "gen": "pnpm build && node tools/generate_data.js",
@@ -13,6 +17,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "oxlint": "~1.97.0",
     "typescript": "^5.7.0"
   }
 }

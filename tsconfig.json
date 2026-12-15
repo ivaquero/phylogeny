@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "ES2022",
     "module": "CommonJS",
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ES2022"],
     "rootDir": ".",
     "strict": true,
     "noImplicitOverride": true,
@@ -12,6 +12,6 @@
     "noEmitOnError": true,
     "types": ["node"]
   },
-  "include": ["tools/**/*.ts", "data/schema.ts"],
+  "include": ["tools/**/*.ts", "data/schema.ts", "src/core.ts"],
   "exclude": ["src/app.ts"]
 }

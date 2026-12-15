@@ -5,51 +5,67 @@
  * 编译产物 app.js 由 trees.html 以经典 <script src> 加载，不使用 import/export。
  * 契约、清单与树数据仍通过 window 上的三个全局对象交换。
  *
- * 注意：countCycles / prep / verifyTree 的结构诊断口径必须与
- * tools/generate_data.ts 保持一致；改这里要同步改生成器。
+ * 纯逻辑（环计数、颜色校验）来自 src/core.ts，由 trees.html 先于本文件加载，
+ * 生成器也使用同一份实现——不要再在这里或 tools/ 里复制算法。
  */
 
-    (function () {
+/** DOM 元素在浏览器端统一按 any 处理：不同元素的属性差异较大，强类型收益有限。 */
+type AnyEl = any;
+
+interface Layout {
+  vis: TreeNode[];
+  links: Array<[TreeNode, TreeNode]>;
+  bounds: { minX: number; maxX: number; minY: number; maxY: number };
+  view: string;
+}
+
+interface ThemeTokens {
+  depth: string[];
+  accent: string; ink: string; font: string; link: string;
+  empty: string; emptyText: string; match: string;
+  labelBg: string; badgeBg: string; badgeText: string;
+}
+
+interface AppState {
+  idx: number;
+  collapsed: Set<string>;
+  selected: TreeNode | null;
+  hover: TreeNode | null;
+  query: string;
+  matches: string[];
+  coord: boolean;
+  view: { x: number; y: number; k: number };
+  dragging: boolean;
+  moved: boolean;
+  startX: number; startY: number; startVX: number; startVY: number;
+  layout: Layout | null;
+}
+
+(function () {
       "use strict";
-    type AnyEl = any;
-    function byId(id: string): AnyEl {
-      const e = document.getElementById(id);
-      if (!e) throw new Error("缺少页面元素 #" + id);
-      return e;
-    }
 
-    interface Layout {
-      vis: TreeNode[];
-      links: Array<[TreeNode, TreeNode]>;
-      bounds: { minX: number; maxX: number; minY: number; maxY: number };
-      view: string;
-    }
-    interface AppState {
-      idx: number;
-      collapsed: Set<string>;
-      selected: TreeNode | null;
-      hover: TreeNode | null;
-      query: string;
-      matches: string[];
-      coord: boolean;
-      view: { x: number; y: number; k: number };
-      dragging: boolean;
-      moved: boolean;
-      startX: number; startY: number; startVX: number; startVY: number;
-      layout: Layout | null;
-    }
+      function byId(id: string): AnyEl {
+        const e = document.getElementById(id);
+        if (!e) throw new Error("缺少页面元素 #" + id);
+        return e;
+      }
 
-
-      const MANIFEST = window.TREE_MANIFEST;
+      const MANIFEST = window.TREE_MANIFEST || null;
       const hasData = !!(MANIFEST && MANIFEST.trees && MANIFEST.trees.length);
-      const DATA: { generatedAt: string; trees: TreeEntry[] } = { generatedAt: hasData ? MANIFEST.generatedAt : "", trees: [] };
+      const DATA: { generatedAt: string; trees: TreeEntry[] } = {
+        generatedAt: MANIFEST && MANIFEST.generatedAt ? MANIFEST.generatedAt : "",
+        trees: []
+      };
       if (hasData) {
-        DATA.trees = MANIFEST.trees.map(function (m) {
+        DATA.trees = MANIFEST!.trees.map(function (m) {
           let t = {} as TreeEntry;
-          for (let k in m) { if (Object.prototype.hasOwnProperty.call(m, k)) t[k] = m[k]; }
+          for (const k in m) { if (Object.prototype.hasOwnProperty.call(m, k)) (t as unknown as Record<string, unknown>)[k] = (m as unknown as Record<string, unknown>)[k]; }
           t._ready = false;
           t._loading = false;
           t._cbs = [];
+          t.nodes = [];
+          t._map = new Map();
+          t._roots = [];
           return t;
         });
       }
@@ -108,7 +124,8 @@
         els.genAt.textContent = "未载入数据";
         els.statusText.textContent = "缺少数据文件";
         els.empty.hidden = false;
-        els.emptyText.textContent = "没有找到 window.TREE_MANIFEST。请把 trees.html 和 data/manifest.js 放在同一目录；若 data/ 为空，先运行 python tools/generate_data.py（见 README.md）。";
+        els.emptyText.textContent = "没有找到 window.TREE_MANIFEST。请把 trees.html 和 data/manifest.js 放在同一目录；若 data/ 为空，先在仓库根目录运行 pnpm gen（重新生成数据），若仓库刚克隆下来则先运行 pnpm install && pnpm build（见 README.md）。";
+        window.PHY_ERROR = "缺少 data/manifest.js";
         return;
       }
       els.empty.hidden = true;
@@ -117,23 +134,23 @@
       // parentIndex 是父节点在 n 数组中的下标，-1 表示根；optionalFields 里的列可缺省，
       // 且必须位于字段表末尾，缺省时按尾部省略处理。
       const SCHEMA = window.TREE_SCHEMA || null;
-      const DECLARED = SCHEMA || MANIFEST.schema || null;
+      const DECLARED = SCHEMA || (MANIFEST && MANIFEST.schema) || null;
       const NODE_FIELDS = (DECLARED && DECLARED.nodeFields) || [];
       const OPTIONAL_FIELDS = (DECLARED && DECLARED.optionalFields) || [];
       // 渲染所需的必需字段由契约声明；契约未声明时退化为“非可选字段”。
       const REQUIRED_FIELDS = (DECLARED && DECLARED.requiredFields) ||
         NODE_FIELDS.filter(function (k) { return OPTIONAL_FIELDS.indexOf(k) < 0; });
       const REQUIRED_NODE_FIELDS = REQUIRED_FIELDS.length;
-      const SUPPORTED_VERSION = (DECLARED && DECLARED.version) || MANIFEST.version;
+      const SUPPORTED_VERSION = (DECLARED && DECLARED.version) || (MANIFEST && MANIFEST.version);
       const F: Record<string, number> = {};
       NODE_FIELDS.forEach(function (key, i) { F[key] = i; });
 
-      function contractError() {
-        if (MANIFEST.version !== SUPPORTED_VERSION) {
-          return "manifest 版本 " + MANIFEST.version + " 不受支持（契约为 v" + SUPPORTED_VERSION + "）";
+      function contractError(manifest: Manifest): string | null {
+        if (manifest.version !== SUPPORTED_VERSION) {
+          return "manifest 版本 " + manifest.version + " 不受支持（契约为 v" + SUPPORTED_VERSION + "）";
         }
-        if (SCHEMA && MANIFEST.schema && MANIFEST.schema.nodeFields &&
-            MANIFEST.schema.nodeFields.join("|") !== SCHEMA.nodeFields.join("|")) {
+        if (SCHEMA && manifest.schema && manifest.schema.nodeFields &&
+            manifest.schema.nodeFields.join("|") !== SCHEMA.nodeFields.join("|")) {
           return "data/schema.js 与 data/manifest.js 的字段契约不一致";
         }
         const missing = REQUIRED_FIELDS.filter(function (k) {
@@ -147,12 +164,13 @@
         return null;
       }
 
-      const contractErr = contractError();
+      const contractErr = contractError(MANIFEST!);
       if (contractErr) {
         els.genAt.textContent = "数据契约不匹配";
         els.statusText.textContent = "版本不兼容";
         els.empty.hidden = false;
         els.emptyText.textContent = contractErr + "。请重新生成 data/ 目录下的数据文件。";
+        window.PHY_ERROR = contractErr;
         return;
       }
 
@@ -174,10 +192,10 @@
         badgeBg: "rgba(34,43,40,.08)",
         badgeText: "#3d4a46"
       };
-      function readTheme() {
+      function readTheme(): ThemeTokens {
         const cs = getComputedStyle(document.documentElement);
-        const v = function (name) { return cs.getPropertyValue(name).trim(); };
-        const pick = function (name, fallback) { return v(name) || fallback; };
+        const v = function (name: string): string { return cs.getPropertyValue(name).trim(); };
+        const pick = function (name: string, fallback: string): string { return v(name) || fallback; };
         return {
           depth: ["--depth-1", "--depth-2", "--depth-3", "--depth-4", "--depth-5"]
             .map(function (n, i) { return pick(n, THEME_FALLBACK.depth[i]); }),
@@ -255,40 +273,7 @@
       // 环计数：沿父链回溯，环上节点归入同一个环，每个环只计一次。
       // prep（判定能否绘制）与核对表（独立重算）共用这一实现：
       // 两者都只依据节点行推导，不读清单里的统计字段。
-      function countCycles(nodes) {
-        const ring = new Map<TreeNode, number>();
-        let count = 0;
-        for (let i = 0; i < nodes.length; i++) {
-          const start = nodes[i];
-          if (ring.has(start)) continue;
-          const path = [];
-          const onPath = new Set<TreeNode>();
-          let cur = start;
-          let hitRing = null;   // 汇入已编号的环
-          let hitNode = null;   // 回到本次路径上的节点：发现新环
-          while (cur) {
-            if (ring.has(cur)) { hitRing = ring.get(cur); break; }
-            if (onPath.has(cur)) { hitNode = cur; break; }
-            onPath.add(cur);
-            path.push(cur);
-            cur = cur._parent;
-          }
-          if (hitNode) {
-            const at = path.indexOf(hitNode);
-            const members = path.slice(at);
-            const ringId = count++;
-            members.forEach(function (m) { ring.set(m, ringId); m._cycle = true; });
-            path.slice(0, at).forEach(function (m) { ring.set(m, ringId); });
-          } else if (hitRing !== null) {
-            path.forEach(function (m) { ring.set(m, hitRing); });
-          } else {
-            path.forEach(function (m) { ring.set(m, -2); });
-          }
-        }
-        return count;
-      }
-
-      function prep(tree) {
+      function prep(tree: TreeEntry): string | null {
         const store = window.OD_TREE_DATA || {};
         const raw = store[tree.key];
         if (!raw || !raw.n || !raw.n.length) return "数据文件里没有该树的内容";
@@ -307,12 +292,12 @@
             other: String(r[F.other] || ""),
             x: Number(r[F.x] || 0), y: Number(r[F.y] || 0),
             w: Number(r[F.w] || 0), h: Number(r[F.h] || 0),
-            fill: isHexColor(r[F.fill]) ? String(r[F.fill]) : "",
+            fill: PhyCore.isHexColor(r[F.fill]) ? String(r[F.fill]) : "",
             review: name ? 0 : 1,
             reason: name ? "" : "源图为空白主题，没有文字",
             depth: -1, children: 0,
             _kids: [], _parent: null, _label: null, _labelW: 0, _badge: null,
-            _cycle: false, _broken: false
+            _cycle: false, _broken: false, _px: 0, _py: 0
           };
         });
         const map = new Map<string, TreeNode>();
@@ -331,11 +316,13 @@
           n._kids.sort(function (a, b) { return (a.y - b.y) || a.name.localeCompare(b.name); });
         });
         const roots = nodes.filter(function (n) { return !n._parent; });
-        const cycles = countCycles(nodes);
+        const scan = PhyCore.countCycles(nodes, function (n) { return n._parent; });
+        scan.members.forEach(function (n) { n._cycle = true; });
+        const cycles = scan.count;
         // 迭代遍历：不用递归，成环或断链都不会栈溢出
         const stack: Array<[TreeNode, number]> = roots.map(function (r) { return [r, 0]; });
         while (stack.length) {
-          const top = stack.pop();
+          const top = stack.pop()!;
           const node = top[0];
           const level = top[1];
           if (node.depth >= 0) continue;
@@ -363,9 +350,9 @@
         return null;
       }
 
-      function current() { return DATA.trees[state.idx]; }
+      function current(): TreeEntry { return DATA.trees[state.idx]; }
 
-      function baseCollapsed(tree) {
+      function baseCollapsed(tree: TreeEntry): Set<string> {
         let s = new Set<string>();
         tree.nodes.forEach(function (n) {
           if (n.children > 0 && n.depth >= 2) s.add(n.id);
@@ -373,12 +360,12 @@
         return s;
       }
 
-      function fam() {
+      function fam(): TreeEntry | null {
         let t = current();
         return (t && t._ready) ? t : null;
       }
 
-      function ensureTree(i, cb) {
+      function ensureTree(i: number, cb: (err: string | null) => void): void {
         let t = DATA.trees[i];
         if (!t) { cb("索引超出范围"); return; }
         if (t._ready) { cb(null); return; }
@@ -404,17 +391,17 @@
         document.head.appendChild(script);
       }
 
-      function setLoading(on) {
+      function setLoading(on: boolean): void {
         els.loadState.hidden = !on;
         // 主题缺失时 empty 面板承载提示文案，不能被加载态覆盖掉。
         if (on && !THEME_MISSING) { els.empty.hidden = true; }
       }
 
-      function layoutTidy(tree) {
+      function layoutTidy(tree: TreeEntry): Layout {
         const rowH = 26;
         const colW = 208;
         let cursor = 0;
-        const vis = [];
+        const vis: TreeNode[] = [];
         const pos = new Map<string, { x: number; y: number }>();
 
         // 迭代后序遍历：与递归实现同序（子节点先于父节点、同层按孩子顺序），
@@ -440,8 +427,8 @@
               cursor += rowH;
             } else {
               // 孩子的 y 已在后序里算好，父节点取首尾中点。
-              const first = pos.get(kids[0].id).y;
-              const last = pos.get(kids[kids.length - 1].id).y;
+              const first = pos.get(kids[0].id)!.y;
+              const last = pos.get(kids[kids.length - 1].id)!.y;
               y = (first + last) / 2;
             }
             n._pd = top.depth;
@@ -453,7 +440,7 @@
         let links: Array<[TreeNode, TreeNode]> = [];
         vis.forEach(function (n) {
           if (state.collapsed.has(n.id)) return;
-          n._kids.forEach(function (k) {
+          n._kids.forEach(function (k: TreeNode) {
             if (pos.has(k.id)) links.push([n, k]);
           });
         });
@@ -463,7 +450,7 @@
         let minY = Infinity;
         let maxY = -Infinity;
         vis.forEach(function (n) {
-          let p = pos.get(n.id);
+          const p = pos.get(n.id)!;
           n._px = p.x;
           n._py = p.y;
           minX = Math.min(minX, p.x);
@@ -474,7 +461,7 @@
         return { vis: vis, links: links, bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY }, view: "tidy" };
       }
 
-      function layoutCoords(tree) {
+      function layoutCoords(tree: TreeEntry): Layout {
         const vis = tree.nodes;
         let links: Array<[TreeNode, TreeNode]> = [];
         let minX = Infinity;
@@ -496,14 +483,14 @@
         return { vis: vis, links: links, bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY }, view: "coord" };
       }
 
-      function layout() {
-        const tree = fam();
+      function layout(): Layout | null {
+        const tree = fam()!;
         state.layout = state.coord ? layoutCoords(tree) : layoutTidy(tree);
         measureLabels(state.layout.vis);
         return state.layout;
       }
 
-      function measureLabels(vis) {
+      function measureLabels(vis: TreeNode[]): void {
         ctx.save();
         ctx.font = FONT_LABEL + THEME.font;
         vis.forEach(function (n) {
@@ -523,12 +510,12 @@
         ctx.restore();
       }
 
-      function canvasSize() {
+      function canvasSize(): { w: number; h: number } {
         let r = els.canvas.getBoundingClientRect();
         return { w: Math.max(1, r.width), h: Math.max(1, r.height) };
       }
 
-      function fitView() {
+      function fitView(): void {
         let l = state.layout;
         if (!l || !l.vis.length) return;
         let size = canvasSize();
@@ -544,7 +531,7 @@
         draw();
       }
 
-      function centerNode(n) {
+      function centerNode(n: TreeNode): void {
         if (!n) return;
         let size = canvasSize();
         state.view.x = size.w / 2 - n._px * state.view.k;
@@ -552,7 +539,7 @@
         draw();
       }
 
-      function resizeCanvas() {
+      function resizeCanvas(): void {
         let size = canvasSize();
         let dpr = window.devicePixelRatio || 1;
         els.canvas.width = Math.round(size.w * dpr);
@@ -562,7 +549,7 @@
 
       // 高频交互（拖动、缩放、悬停）合并到一帧绘制，避免重复重绘。
       let drawQueued = false;
-      function scheduleDraw() {
+      function scheduleDraw(): void {
         if (drawQueued) return;
         drawQueued = true;
         requestAnimationFrame(function () {
@@ -571,7 +558,7 @@
         });
       }
 
-      function draw() {
+      function draw(): void {
         const size = canvasSize();
         const dpr = window.devicePixelRatio || 1;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -690,7 +677,7 @@
         });
       }
 
-      function roundRect(x, y, w, h, r) {
+      function roundRect(x: number, y: number, w: number, h: number, r: number): void {
         ctx.beginPath();
         ctx.moveTo(x + r, y);
         ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -700,7 +687,7 @@
         ctx.closePath();
       }
 
-      function worldPoint(ev) {
+      function worldPoint(ev: { clientX: number; clientY: number }): { x: number; y: number; sx: number; sy: number } {
         const rect = els.canvas.getBoundingClientRect();
         const sx = ev.clientX - rect.left;
         const sy = ev.clientY - rect.top;
@@ -711,7 +698,7 @@
         };
       }
 
-      function pick(pt) {
+      function pick(pt: { x: number; y: number }): { node: TreeNode; badge: boolean } | null {
         const l = state.layout;
         if (!l) return null;
         let best = null;
@@ -747,37 +734,37 @@
       }
 
       // 徽章点击与双击共用同一套折叠切换。
-      function toggleCollapsed(id) {
+      function toggleCollapsed(id: string): void {
         if (state.collapsed.has(id)) state.collapsed.delete(id);
         else state.collapsed.add(id);
         layout();
         draw();
       }
 
-      function selectNode(n, opts?) {
+      function selectNode(n: TreeNode | null, opts?: { focus?: boolean; noCenter?: boolean }): void {
         state.selected = n;
         renderInspector(n);
-        if (!opts || !opts.noCenter) centerNode(n);
+        if (n && (!opts || !opts.noCenter)) centerNode(n);
         draw();
         if (NARROW() && n) openInspector(true);
       }
 
-      function openInspector(on) {
+      function openInspector(on: boolean): void {
         els.insp.classList.toggle("open", !!on);
         els.scrim.classList.toggle("show", !!on);
       }
 
-      function renderInspector(n) {
+      function renderInspector(n: TreeNode | null): void {
         if (!n) {
           els.inspBody.innerHTML = '<p class="empty-note">在画布上点一个节点，这里会显示它在 Excel 里的名称、父节点、层级、坐标和核对标记。</p>';
           return;
         }
         const chain: TreeNode[] = [];
-        let cur = n;
+        let cur: TreeNode | null = n;
         let guard = 0;
         while (cur && guard++ < 200) {
           chain.unshift(cur);
-          cur = cur._parent || null;
+          cur = cur._parent ?? null;
         }
         const pathHtml = chain.map(function (x, i) {
           const last = i === chain.length - 1;
@@ -816,33 +803,28 @@
 
         const btns = els.inspBody.querySelectorAll("[data-goto]");
         for (let i = 0; i < btns.length; i++) {
-          btns[i].addEventListener("click", function () {
+          btns[i].addEventListener("click", function (this: HTMLElement) {
             const id = this.getAttribute("data-goto");
             let t = fam();
             if (!t) return;
-            const target = t._map.get(id);
+            const target = id ? t._map.get(id) : undefined;
             if (!target) return;
             expandTo(target);
             layout();
-            const p = t._map.get(id);
-            selectNode(p);
+            const p = id ? t._map.get(id) : undefined;
+            selectNode(p ?? null);
           });
         }
       }
 
-      function esc(s) {
+      function esc(s: unknown): string {
         return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
-          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+          return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[c];
         });
       }
-      // 契约规定 fill 是 6/8 位 hex。校验后再让它进 style 属性，
-      // 免得被塞进别的 CSS 声明。
-      function isHexColor(v) {
-        return /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(String(v == null ? "" : v));
-      }
-      function fmt(v) { return (Math.round((Number(v) || 0) * 100) / 100).toString(); }
+      function fmt(v: unknown): string { return (Math.round((Number(v) || 0) * 100) / 100).toString(); }
 
-      function expandTo(n) {
+      function expandTo(n: TreeNode): void {
         let cur = n._parent;
         let guard = 0;
         while (cur && guard++ < 300) {
@@ -851,7 +833,7 @@
         }
       }
 
-      function renderFiles() {
+      function renderFiles(): void {
         els.fileCount.textContent = DATA.trees.length + " 份";
         els.fileList.innerHTML = "";
         DATA.trees.forEach(function (t, i) {
@@ -871,7 +853,7 @@
         });
       }
 
-      function switchFile(i) {
+      function switchFile(i: number): void {
         state.idx = i;
         state.selected = null;
         state.hover = null;
@@ -907,7 +889,7 @@
         });
       }
 
-      function updateHead() {
+      function updateHead(): void {
         let t = current();
         if (!t) return;
         els.treeName.textContent = t.label || t.key;
@@ -915,7 +897,7 @@
           '</b> 条关系 · 深度 <b>' + t.stats.depth + '</b> · 根 <b>' + esc(t.rootName || "—") + '</b>';
       }
 
-      function runSearch() {
+      function runSearch(): void {
         const q = state.query.trim().toLowerCase();
         let t = fam();
         if (!t) return;
@@ -943,8 +925,8 @@
             b.addEventListener("click", function () {
               expandTo(n);
               layout();
-              const fresh = fam()._map.get(n.id);
-              selectNode(fresh);
+              const fresh = fam()!._map.get(n.id);
+              selectNode(fresh ?? null);
             });
             li.appendChild(b);
             els.results.appendChild(li);
@@ -960,7 +942,7 @@
         draw();
       }
 
-      function shortPath(n) {
+      function shortPath(n: TreeNode): string {
         const parts: string[] = [];
         let cur = n._parent;
         let guard = 0;
@@ -976,7 +958,7 @@
       let verifyDone = false;
       let verifyRunning = false;
 
-      function verifyTree(t) {
+      function verifyTree(t: TreeEntry): VerifyResult | null {
         // 结构有问题时 prep 仍会交出节点行，所以这里照样能重算并指出差异；
         // 只有行本身不合法（字段数越界）才无法重算。
         if (!t.nodes || !t.nodes.length) return null;
@@ -989,9 +971,9 @@
           if (!n.name) textless++;
           if (n.depth > depth) depth = n.depth;
         });
-        const cycles = countCycles(nodes);
+        const cycles = PhyCore.countCycles<TreeNode>(nodes, function (n) { return n._parent; }).count;
         let s = t.stats || {};
-        const diffs = [];
+        const diffs: string[] = [];
         [["nodes", nodes.length, s.nodes], ["edges", edges, s.edges],
          ["roots", t._roots.length, s.roots], ["cycles", cycles, s.cycles],
          ["depth", depth, s.depth], ["textless", textless, s.textless]
@@ -1005,7 +987,7 @@
         };
       }
 
-      function ensureAllTrees(cb) {
+      function ensureAllTrees(cb: () => void): void {
         let left = DATA.trees.length;
         if (!left) { cb(); return; }
         DATA.trees.forEach(function (t, i) {
@@ -1017,7 +999,7 @@
         });
       }
 
-      function renderCheck() {
+      function renderCheck(): void {
         if (!verifyDone) {
           if (!verifyRunning) {
             verifyRunning = true;
@@ -1036,15 +1018,15 @@
         renderCheckReady();
       }
 
-      function renderCheckReady() {
+      function renderCheckReady(): void {
         const trees = DATA.trees;
         let totalNodes = 0;
         let totalEdges = 0;
         let verifiedCount = 0;
         let textless = 0;
         let inferred = 0;
-        const failed = [];
-        const mismatches = [];
+        const failed: string[] = [];
+        const mismatches: string[] = [];
         trees.forEach(function (t) {
           let v = t._verify;
           totalNodes += v ? v.nodes : (t.stats.nodes || 0);
@@ -1094,7 +1076,7 @@
           issues.push('<div class="note ok"><h3>浏览器端独立重算通过</h3><p>' + trees.length + ' 份导图的节点数、边数、根数、环数、深度与无文字节点数均与清单一致。重算只读取 data/ 的节点行，不依赖清单里的统计字段。</p></div>');
         }
         if (inferred) {
-          const details = [];
+          const details: string[] = [];
           trees.forEach(function (t) {
             (t.inferredList || []).forEach(function (e) {
               details.push(esc(t.label || t.key) + ' · #' + esc(e.s) + ' → ' + esc(e.t) +
@@ -1111,14 +1093,14 @@
 
         const links = els.checkBody.querySelectorAll("[data-file]");
         for (let i = 0; i < links.length; i++) {
-          links[i].addEventListener("click", function () {
+          links[i].addEventListener("click", function (this: HTMLElement) {
             switchFile(Number(this.getAttribute("data-file")));
             setView("tree");
           });
         }
       }
 
-      function setView(which) {
+      function setView(which: "tree" | "check"): void {
         const check = which === "check";
         els.checkView.classList.toggle("on", check);
         els.treeView.classList.toggle("off", check);
@@ -1129,7 +1111,7 @@
         else { resizeCanvas(); }
       }
 
-      function applyCollapseMode(mode) {
+      function applyCollapseMode(mode: "three" | "all" | "trunk"): void {
         const t = fam();
         if (!t) return;
         if (mode === "three") {
@@ -1150,7 +1132,7 @@
       }
 
       // interactions
-      els.canvas.addEventListener("pointerdown", function (ev) {
+      els.canvas.addEventListener("pointerdown", function (ev: PointerEvent) {
         if (ev.button !== 0) return;
         state.dragging = true;
         state.moved = false;
@@ -1162,7 +1144,7 @@
         els.canvas.setPointerCapture(ev.pointerId);
       });
 
-      els.canvas.addEventListener("pointermove", function (ev) {
+      els.canvas.addEventListener("pointermove", function (ev: PointerEvent) {
         if (state.dragging) {
           const dx = ev.clientX - state.startX;
           const dy = ev.clientY - state.startY;
@@ -1182,14 +1164,14 @@
         }
       });
 
-      function endDrag(ev) {
+      function endDrag(ev: PointerEvent): void {
         if (!state.dragging) return;
         state.dragging = false;
         els.canvas.classList.remove("dragging");
         try { els.canvas.releasePointerCapture(ev.pointerId); } catch {}
       }
 
-      els.canvas.addEventListener("pointerup", function (ev) {
+      els.canvas.addEventListener("pointerup", function (ev: PointerEvent) {
         const wasMoved = state.moved;
         endDrag(ev);
         if (wasMoved) return;
@@ -1205,7 +1187,7 @@
 
       els.canvas.addEventListener("pointercancel", endDrag);
 
-      els.canvas.addEventListener("dblclick", function (ev) {
+      els.canvas.addEventListener("dblclick", function (ev: PointerEvent) {
         let pt = worldPoint(ev);
         const hit = pick(pt);
         if (!hit) return;
@@ -1214,7 +1196,7 @@
         }
       });
 
-      els.canvas.addEventListener("wheel", function (ev) {
+      els.canvas.addEventListener("wheel", function (ev: WheelEvent) {
         ev.preventDefault();
         const pt = worldPoint(ev);
         const factor = Math.exp(-ev.deltaY * 0.0014);
@@ -1226,7 +1208,7 @@
         scheduleDraw();
       }, { passive: false });
 
-      els.q.addEventListener("input", function () {
+      els.q.addEventListener("input", function (this: HTMLInputElement) {
         state.query = this.value;
         runSearch();
       });
@@ -1235,7 +1217,7 @@
       els.btnAll.addEventListener("click", function () { applyCollapseMode("all"); });
       els.btnCollapse.addEventListener("click", function () { applyCollapseMode("trunk"); });
       els.btnFit.addEventListener("click", fitView);
-      els.btnCoord.addEventListener("click", function () {
+      els.btnCoord.addEventListener("click", function (this: HTMLButtonElement) {
         state.coord = !state.coord;
         this.setAttribute("aria-pressed", state.coord ? "true" : "false");
         state.selected = null;
@@ -1249,7 +1231,7 @@
 
       // view tabs
       document.querySelectorAll("[data-view]").forEach(function (b) {
-        b.addEventListener("click", function () { setView(b.getAttribute("data-view")); });
+        b.addEventListener("click", function () { setView(b.getAttribute("data-view") as "tree" | "check"); });
       });
 
       window.addEventListener("resize", function () {
@@ -1272,4 +1254,6 @@
       switchFile(0);
       // 核对表不预热：它需要全部 8 份数据才能重算，boot 时触发就等于首屏全量加载。
       // 核对表在切到该视图时才按需载入（见 setView）。
-    })();
+      // 启动成功：trees.html 的兜底脚本据此判断「不需要显示失败面板」。
+      window.PHY_BOOTED = true;
+})();

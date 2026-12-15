@@ -17,6 +17,7 @@ node_modules/
 
 # TS 编译产物：不入库，clone 后先 `pnpm install && pnpm build` 生成（README 已说明）。
 data/schema.js
+src/core.js
 src/app.js
 tools/generate_data.js
 tools/test_generate_data.js

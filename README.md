@@ -4,13 +4,12 @@
 
 ## 环境
 
-- Node.js 22+、pnpm（本仓库锁定 `pnpm@12.29.0`）
-- 系统级 `oxlint`（用于 `pnpm lint`）
-- TypeScript / `@types/node` 仅为 devDependency
+- Node.js ≥ 22.2（用到 `zlib.crc32`）、pnpm ≥ 12（本仓库锁定 `pnpm@12.29.0`）；约束见 `package.json` 的 `engines`
+- `typescript`、`@types/node`、`oxlint` 均为 devDependency，随 `pnpm install` 一起安装
 
 ```bash
 pnpm install
-pnpm build     # 编译全部 TS：tools/、data/schema.ts、src/app.ts
+pnpm build     # 编译全部 TS：tools/、data/schema.ts、src/core.ts、src/app.ts
 ```
 
 ## 目录
@@ -20,11 +19,12 @@ pnpm build     # 编译全部 TS：tools/、data/schema.ts、src/app.ts
 - `tools/generate_data.ts` — 导出脚本，仅用 Node 标准库（手写 ZIP/XML 读层）
 - `tools/xlsx.ts` — 零依赖 xlsx 读写层（ZIP 中央目录 + 极简 XML 解析）
 - `tools/test_generate_data.ts` — 最小测试集（node:test）
+- `src/core.ts` — **前后端共用的纯逻辑**（环计数、颜色校验；编译为 `src/core.js`，两端都挂 `PhyCore`）
 - `src/app.ts` — 浏览器端逻辑（编译为 `src/app.js`，由 `trees.html` 外链加载）
 - `src/globals.d.ts` — 经典脚本共享的全局类型声明
 - `data/*.js` — 生成物（`data/<key>.js` 为节点数据，`data/manifest.js` 为清单），浏览器按需懒加载
 - `theme.css` — **主题变量真源**：颜色、字体、阴影；页面样式与画布绘制共用
-- `trees.html` — 界面（结构内联，外链 `theme.css` 与 `src/app.js`）
+- `trees.html` — 界面（结构内联，外链 `theme.css` 与 `src/core.js`、`src/app.js`）
 
 ## 重新生成
 
@@ -32,7 +32,7 @@ pnpm build     # 编译全部 TS：tools/、data/schema.ts、src/app.ts
 pnpm gen
 ```
 
-只校验、不写文件；现有产物与 Excel 不一致时退出码为 1，可直接用于 CI 或提交前检查：
+只校验、不写文件；现有产物与 Excel 不一致时退出码为 1，可直接用于 CI 或提交前检查（`.github/workflows/ci.yml` 已接入）：
 
 ```bash
 pnpm check
@@ -71,7 +71,7 @@ flowchart LR
 
 ## 数据契约
 
-契约的唯一真源是 `data/schema.ts`（编译为 `data/schema.js`）；`manifest.js` 里的 `schema` 是生成器复制的副本，页面加载时会校验两者一致，不一致直接报错，不会静默错乱。生成器直接读 `schema.ts` 源文件的 JSON 字面量，因此该对象必须保留双引号 key 且无尾随逗号。
+契约的唯一真源是 `data/schema.ts`（编译为 `data/schema.js`）；`manifest.js` 里的 `schema` 是生成器复制的副本，页面加载时会校验两者一致，不一致直接报错，不会静默错乱。生成器与页面都读编译产物 `data/schema.js`（经典脚本，对象字面量可按 JSON 解析），两边从未各自维护字段清单。`schema.js` 必须保持为经典脚本（不含运行时 `import`/`export`/`require`），否则浏览器直接加载即崩；生成器读取时会拦截这类改动。
 
 | 下标 | 字段 | 含义 |
 |---:|---|---|

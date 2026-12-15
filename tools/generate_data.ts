@@ -14,7 +14,9 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { SheetData, readSheet, readZipEntries, scanElements, type XmlAttrs } from "./xlsx";
+// 副作用导入：src/core.js 把纯逻辑挂到 globalThis.PhyCore，与浏览器端共用同一份实现。
+import "../src/core";
+import { SheetData, readSheet, readSharedStrings, readZipEntries, scanElements, type XmlAttrs } from "./xlsx";
 
 // ---------------------------------------------------------------------------
 // 常量与类型
@@ -22,12 +24,12 @@ import { SheetData, readSheet, readZipEntries, scanElements, type XmlAttrs } fro
 
 const ROOT = path.resolve(__dirname, "..");
 export const DATA_DIR = path.join(ROOT, "data");
-/** 契约真源是手写的 schema.ts；直接读源文件，避免编译产物去掉 JSON key 引号。 */
-export const SCHEMA_PATH = path.join(DATA_DIR, "schema.ts");
+/** 契约真源是 schema.ts；生成器与页面都读它的编译产物 schema.js，确保同一份定义。 */
+export const SCHEMA_PATH = path.join(DATA_DIR, "schema.js");
 const SHEETS = new Set(["diagram", "node", "relation", "layout"]);
 
-/** 契约规定 fill 是 6/8 位 hex 颜色；不合规的值直接判错。 */
-export const HEX_COLOR = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/;
+/** 契约规定 fill 是 6/8 位 hex 颜色；规则来自 src/core.ts，与页面同口径。 */
+export const HEX_COLOR = { test: (value: unknown): boolean => PhyCore.isHexColor(value) };
 
 /** 顺序即界面中的文件顺序；不要用字母序替代。 */
 export const SOURCES: ReadonlyArray<readonly [string, string, string]> = [
@@ -97,6 +99,11 @@ export function readSheets(xlsx: string): Record<string, SheetData> {
     throw new Error(`${path.basename(xlsx)} 缺少 workbook.xml 或关系表`);
   }
 
+  // 文本可能存在单元格内联（inlineStr），也可能放在工作簿级共享字符串表里。
+  // Excel 打开另存为后默认改用后者，两种都必须支持，否则会把文本读成下标。
+  const sharedXml = entries.get("xl/sharedStrings.xml")?.toString("utf8");
+  const shared = sharedXml === undefined ? null : readSharedStrings(sharedXml);
+
   const targets: Record<string, string> = {};
   for (const rel of scanElements(relsXml, "Relationship")) {
     const id = rel.attrs["Id"] ?? "";
@@ -112,7 +119,7 @@ export function readSheets(xlsx: string): Record<string, SheetData> {
     if (!target.startsWith("xl/")) target = "xl/" + target;
     const xml = entries.get(target)?.toString("utf8");
     if (xml === undefined) throw new Error(`${path.basename(xlsx)} 找不到工作表 ${target}`);
-    out[name] = readSheet(xml, name);
+    out[name] = readSheet(xml, name, shared);
   }
 
   const missing = [...SHEETS].filter((name) => !(name in out)).sort();
@@ -138,10 +145,15 @@ export function indexByHeader(rows: string[][]): Record<string, number> {
 // 契约读取
 // ---------------------------------------------------------------------------
 
-/** 读取手写契约：从文件里的 JSON 对象字面量解析（真源是带引号的 schema.ts）。 */
+/** 读取编译后的契约：schema.js 是经典脚本，对象字面量可直接按 JSON 解析。 */
 export function readSchema(filePath: string): Schema {
   if (!fs.existsSync(filePath)) throw new Error(`缺少契约文件 ${filePath}`);
   let text = fs.readFileSync(filePath, "utf8");
+  // 经典脚本不变量：浏览器直接 <script> 加载，任何模块语句都会让它崩溃。
+  // 注释里提到这些词不算，只检查行首（允许缩进）出现的语句。
+  if (/^\s*(?:import\s|export\s|require\s*\(|module\.exports|exports\.)/m.test(text)) {
+    throw new Error(`${filePath} 必须保持为经典脚本（不含 import/export/require）`);
+  }
   // 容错：也接受编译产物 schema.js（有 "use strict" 前缀与 /// 引用注释）。
   text = text.replace(/^\s*"use strict";\s*/, "");
   const start = text.indexOf("{");
@@ -234,7 +246,9 @@ export function buildRow(schema: Schema, values: Record<string, Cell>): Row {
 export function bankersRound(x: number): number {
   const low = Math.floor(x);
   const frac = x - low;
-  if (Math.abs(frac - 0.5) <= Number.EPSILON * Math.max(1, Math.abs(x))) {
+  // 固定绝对容差：不用 EPSILON*|x|，否则大数时容差带会膨胀到 ±0.2 以上。
+  // 坐标量级在 1e4 以内，1e-9 足够覆盖浮点表示误差且不改变任何历史产物。
+  if (Math.abs(frac - 0.5) <= 1e-9) {
     return low % 2 === 0 ? low : low + 1;
   }
   return Math.round(x);
@@ -247,42 +261,18 @@ function parentOf(row: Row, parentIdx: number, total: number): number {
   return p;
 }
 
-/** 统计父子关系里的环数（每个环只计一次），与页面的 countCycles 同口径。 */
+/**
+ * 统计父子关系里的环数（每个环只计一次）。
+ * 算法在 src/core.ts，与页面共用；这里只做「行下标 → 父行引用」的适配。
+ */
 export function countCycles(rows: Row[], parentIdx: number): number {
-  const ring = new Map<number, number>();
-  let count = 0;
-  for (let start = 0; start < rows.length; start++) {
-    if (ring.has(start)) continue;
-    const path: number[] = [];
-    const onPath = new Set<number>();
-    let cur = start;
-    let hitRing: number | null = null;
-    let hitNode: number | null = null;
-    while (cur !== -1) {
-      if (ring.has(cur)) {
-        hitRing = ring.get(cur) ?? null;
-        break;
-      }
-      if (onPath.has(cur)) {
-        hitNode = cur;
-        break;
-      }
-      onPath.add(cur);
-      path.push(cur);
-      cur = parentOf(rows[cur], parentIdx, rows.length);
-    }
-    if (hitNode !== null) {
-      const at = path.indexOf(hitNode);
-      const ringId = count++;
-      for (const m of path.slice(at)) ring.set(m, ringId);
-      for (const m of path.slice(0, at)) ring.set(m, ringId);
-    } else if (hitRing !== null) {
-      for (const m of path) ring.set(m, hitRing);
-    } else {
-      for (const m of path) ring.set(m, -1);
-    }
-  }
-  return count;
+  const parentOfIndex = (i: number): number | null => {
+    const p = parentOf(rows[i], parentIdx, rows.length);
+    return p === -1 ? null : p;
+  };
+  // core 用节点引用作键；这里节点即行下标，传 0..n-1 的引用数组。
+  const indices = rows.map((_, i) => i);
+  return PhyCore.countCycles<number>(indices, parentOfIndex).count;
 }
 
 // ---------------------------------------------------------------------------

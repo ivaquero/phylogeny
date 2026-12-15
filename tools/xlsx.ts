@@ -211,12 +211,35 @@ export function columnIndex(ref: string): number | null {
   return index - 1;
 }
 
-function cellText(attrs: XmlAttrs, content: string): string {
-  if (attrs["t"] === "inlineStr") {
+function cellText(attrs: XmlAttrs, content: string, shared: string[] | null): string {
+  const type = attrs["t"];
+  if (type === "inlineStr") {
     return scanElements(content, "t").map((node) => decodeXmlEntities(node.content)).join("");
   }
   const value = scanElements(content, "v")[0];
-  return value ? decodeXmlEntities(value.content) : "";
+  const raw = value ? decodeXmlEntities(value.content) : "";
+  if (type === "s") {
+    // 共享字符串：<v> 里放的是 xl/sharedStrings.xml 的下标，不是文本本身。
+    if (!shared) {
+      throw new Error("单元格引用了共享字符串，但工作簿里没有 xl/sharedStrings.xml");
+    }
+    const index = Number(raw);
+    if (!Number.isInteger(index) || index < 0 || index >= shared.length) {
+      throw new Error(`共享字符串下标 ${raw} 超出范围（共 ${shared.length} 条）`);
+    }
+    return shared[index];
+  }
+  return raw;
+}
+
+/**
+ * 解析 xl/sharedStrings.xml：Excel 打开另存为后的默认文本存储方式。
+ * 每个 <si> 一条；富文本 <si><r><t>…</t></r></si> 按出现顺序拼接。
+ */
+export function readSharedStrings(xml: string): string[] {
+  return scanElements(xml, "si").map((si) =>
+    scanElements(si.content, "t").map((t) => decodeXmlEntities(t.content)).join(""),
+  );
 }
 
 export class SheetData {
@@ -234,7 +257,7 @@ export class SheetData {
 }
 
 /** 把一张工作表读成按列号对齐的表格。 */
-export function readSheet(xml: string, name: string): SheetData {
+export function readSheet(xml: string, name: string, shared: string[] | null = null): SheetData {
   const sheetBody = scanElements(xml, "sheetData")[0]?.content ?? "";
   const rowNodes = scanElements(sheetBody, "row");
   const cellsByRow: Array<Map<number, string>> = [];
@@ -255,7 +278,7 @@ export function readSheet(xml: string, name: string): SheetData {
       const fromRef = columnIndex(cell.attrs["r"] ?? "");
       const index = fromRef === null ? cursor : fromRef;
       cursor = index + 1;
-      cells.set(index, cellText(cell.attrs, cell.content));
+      cells.set(index, cellText(cell.attrs, cell.content, shared));
       width = Math.max(width, index + 1);
     }
     cellsByRow.push(cells);

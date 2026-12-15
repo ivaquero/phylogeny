@@ -1140,8 +1140,40 @@
   </div>
   <div class="scrim" id="scrim"></div>
 
+  <script>
+    // 启动兜底：src/app.js 与 data/schema.js 都是 TypeScript 编译产物，clone 后未构建
+    // 就直接打开页面时，脚本根本不会执行，页面会永远停在「数据载入中」而没有任何提示。
+    // 这里先挂上捕获阶段的错误监听（资源加载失败不会冒泡，但会沿捕获阶段传播到 window），
+    // 等 load 事件时若应用没有启动成功，就把原因写进空状态面板。
+    (function () {
+      var reasons = [];
+      window.addEventListener("error", function (e) {
+        var el = e.target;
+        if (el && el.tagName === "SCRIPT") {
+          reasons.push(el.getAttribute("src") || "未知脚本");
+        } else {
+          reasons.push((e && e.message) || "未知错误");
+        }
+      }, true);
+      window.addEventListener("load", function () {
+        // PHY_BOOTED / PHY_ERROR 由 src/app.js 设置：成功启动，或已自行给出失败原因。
+        if (window.PHY_BOOTED || window.PHY_ERROR) return;
+        var panel = document.getElementById("emptyState");
+        var text = document.getElementById("emptyText");
+        if (!panel || !text) return;
+        panel.hidden = false;
+        text.textContent = "页面脚本未能启动：" + (reasons.join("、") || "原因未知") +
+          "。仓库里的 .js 是 TypeScript 编译产物，请先在仓库根目录运行 pnpm install && pnpm build（见 README.md）。";
+        var st = document.getElementById("statusText");
+        if (st) st.textContent = "脚本未加载";
+        var gen = document.getElementById("genAt");
+        if (gen) gen.textContent = "构建产物缺失";
+      });
+    })();
+  </script>
   <script src="data/schema.js"></script>
   <script src="data/manifest.js"></script>
+  <script src="src/core.js"></script>
   <script src="src/app.js"></script>
 </body>
 

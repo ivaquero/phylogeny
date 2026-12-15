@@ -11,7 +11,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { writeZipBytes, readSheet } from "./xlsx";
+import { writeZipBytes, readSheet, readSharedStrings } from "./xlsx";
 import {
   HEX_COLOR,
   bankersRound,
@@ -31,7 +31,7 @@ import {
 } from "./generate_data";
 
 const ROOT = path.resolve(__dirname, "..");
-const REAL_SCHEMA = readSchema(path.join(ROOT, "data", "schema.ts"));
+const REAL_SCHEMA = readSchema(path.join(ROOT, "data", "schema.js"));
 
 // ---------------------------------------------------------------------------
 // 合成 xlsx：生成器只按工作表名定位，构造最小可读结构即可。
@@ -52,7 +52,10 @@ function colLetter(index: number): string {
 }
 
 /** rows 里用 null 表示「这个单元格不存在」（Excel 会省略空单元格）。 */
-function sheetXml(rows: ReadonlyArray<ReadonlyArray<string | number | null>>): string {
+function sheetXml(
+  rows: ReadonlyArray<ReadonlyArray<string | number | null>>,
+  encode: (value: string | number, ref: string) => string,
+): string {
   const parts = [
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
     `<worksheet xmlns="${NS_MAIN}"><sheetData>`,
@@ -61,17 +64,34 @@ function sheetXml(rows: ReadonlyArray<ReadonlyArray<string | number | null>>): s
     parts.push(`<row r="${r + 1}">`);
     row.forEach((value, c) => {
       if (value === null) return; // 被省略的单元格：<c> 元素不存在
-      const ref = `${colLetter(c)}${r + 1}`;
-      if (typeof value === "string") {
-        parts.push(`<c r="${ref}" t="inlineStr"><is><t>${xmlEscape(value)}</t></is></c>`);
-      } else {
-        parts.push(`<c r="${ref}"><v>${value}</v></c>`);
-      }
+      parts.push(encode(value, `${colLetter(c)}${r + 1}`));
     });
     parts.push("</row>");
   });
   parts.push("</sheetData></worksheet>");
   return parts.join("");
+}
+
+/** 文本内联在单元格里（程序生成 xlsx 的常见形态）。 */
+function inlineCell(value: string | number, ref: string): string {
+  if (typeof value === "string") {
+    return `<c r="${ref}" t="inlineStr"><is><t>${xmlEscape(value)}</t></is></c>`;
+  }
+  return `<c r="${ref}"><v>${value}</v></c>`;
+}
+
+/** 文本统一放进工作簿级的共享字符串表，单元格只写下标（Excel 另存为的形态）。 */
+function sharedCellFactory(strings: string[], indexOf: Map<string, number>) {
+  return (value: string | number, ref: string): string => {
+    if (typeof value === "number") return `<c r="${ref}"><v>${value}</v></c>`;
+    let at = indexOf.get(value);
+    if (at === undefined) {
+      at = strings.length;
+      strings.push(value);
+      indexOf.set(value, at);
+    }
+    return `<c r="${ref}" t="s"><v>${at}</v></c>`;
+  };
 }
 
 /** 把文本转成 XML 安全文本（测试里只有少量特殊字符）。 */
@@ -85,18 +105,28 @@ function xmlEscape(value: string): string {
 }
 
 /** 写出只含指定工作表的最小 xlsx，返回字节。 */
-function writeXlsx(sheets: Record<string, ReadonlyArray<ReadonlyArray<string | number | null>>>): Buffer {
+function writeXlsx(
+  sheets: Record<string, ReadonlyArray<ReadonlyArray<string | number | null>>>,
+  mode: "inline" | "shared" = "inline",
+): Buffer {
   const names = Object.keys(sheets);
   const overrides = names
     .map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`)
     .join("");
+  const sharedStrings: string[] = [];
+  const sharedIndex = new Map<string, number>();
+  const encode = mode === "shared" ? sharedCellFactory(sharedStrings, sharedIndex) : inlineCell;
   const contentTypes =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
     '<Default Extension="xml" ContentType="application/xml"/>' +
     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
-    overrides + "</Types>";
+    overrides +
+    (mode === "shared"
+      ? '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+      : "") +
+    "</Types>";
   const rootRels =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
@@ -114,7 +144,11 @@ function writeXlsx(sheets: Record<string, ReadonlyArray<ReadonlyArray<string | n
   const workbookRels =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-    relTags + "</Relationships>";
+    relTags +
+    (mode === "shared"
+      ? `<Relationship Id="rId${names.length + 1}" Type="${NS_REL}/sharedStrings" Target="sharedStrings.xml"/>`
+      : "") +
+    "</Relationships>";
 
   const files: Array<[string, string]> = [
     ["[Content_Types].xml", contentTypes],
@@ -123,8 +157,17 @@ function writeXlsx(sheets: Record<string, ReadonlyArray<ReadonlyArray<string | n
     ["xl/_rels/workbook.xml.rels", workbookRels],
   ];
   names.forEach((name, i) => {
-    files.push([`xl/worksheets/sheet${i + 1}.xml`, sheetXml(sheets[name])]);
+    files.push([`xl/worksheets/sheet${i + 1}.xml`, sheetXml(sheets[name], encode)]);
   });
+  if (mode === "shared") {
+    const items = sharedStrings
+      .map((text) => `<si><t>${xmlEscape(text)}</t></si>`)
+      .join("");
+    files.push([
+      "xl/sharedStrings.xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="${NS_MAIN}" count="${sharedStrings.length}" uniqueCount="${sharedStrings.length}">${items}</sst>`,
+    ]);
+  }
   return writeZipBytes(files);
 }
 
@@ -212,6 +255,47 @@ test("readSheet：空缺单元格不移动后续列，保留真实行号", () =>
   assert.equal(sheet.rows[0].length, sheet.rows[1].length);
 });
 
+test("readSharedStrings：解析 si/t、实体解码与富文本拼接", () => {
+  const xml = `<sst xmlns="${NS_MAIN}" count="3" uniqueCount="3">` +
+    "<si><t>Root</t></si>" +
+    "<si><t>A &amp; B</t></si>" +
+    "<si><r><t>富</t></r><r><t>文本</t></r></si>" +
+    "</sst>";
+  assert.deepEqual(readSharedStrings(xml), ["Root", "A & B", "富文本"]);
+  assert.deepEqual(readSharedStrings("<sst></sst>"), []);
+});
+
+test("readSheet：sharedStrings 下标还原为文本（Excel 另存为形态）", () => {
+  const shared = ["node_id", "name", "n1", "Root"];
+  const cell = (ref: string, i: number) => `<c r="${ref}" t="s"><v>${i}</v></c>`;
+  const mk = (body: string) =>
+    readSheet(`<worksheet><sheetData>${body}</sheetData></worksheet>`, "s", shared);
+  const sheet = mk(
+    `<row r="1">${cell("A1", 0)}${cell("B1", 1)}</row>` +
+    `<row r="2">${cell("A2", 2)}${cell("B2", 3)}</row>`,
+  );
+  assert.deepEqual(sheet.rows[0], ["node_id", "name"]);
+  assert.deepEqual(sheet.rows[1], ["n1", "Root"]);
+  // 引用了共享字符串却没有 sharedStrings.xml：报明确错误，不静默读成下标
+  throwsWith(
+    () => readSheet(`<worksheet><sheetData><row r="1">${cell("A1", 0)}</row></sheetData></worksheet>`, "s"),
+    "没有 xl/sharedStrings.xml",
+  );
+  throwsWith(() => mk(`<row r="1">${cell("A1", 99)}</row>`), "超出范围");
+});
+
+test("buildTree：sharedStrings 风格 xlsx 与 inline 产物一致", () => {
+  const sheets = treeSheets(SIMPLE_NODES, SIMPLE_RELATIONS, SIMPLE_LAYOUT);
+  const inlinePath = tmpXlsx(writeXlsx(sheets, "inline"), "inline.xlsx");
+  const sharedPath = tmpXlsx(writeXlsx(sheets, "shared"), "shared.xlsx");
+  const [inlinePayload] = buildTree("k", "K", inlinePath, REAL_SCHEMA);
+  const [sharedPayload] = buildTree("k", "K", sharedPath, REAL_SCHEMA);
+  assert.deepEqual(sharedPayload, inlinePayload);
+  // 回归：文本列必须是真实名称，而不是共享字符串的下标
+  assert.equal(sharedPayload.n[0][1], "Root");
+  assert.equal(sharedPayload.n[1][1], "Child");
+});
+
 test("indexByHeader：表头映射到绝对列、重名与空表都报错", () => {
   assert.deepEqual(indexByHeader([["a", "", "c"]]), { a: 0, c: 2 });
   throwsWith(() => indexByHeader([["a", "b", "a"]]), "重复");
@@ -284,6 +368,32 @@ test("countCycles：环按个数计，一个环不重复", () => {
   assert.equal(count([-1, 1, -1, 3, 3]), 2);
   assert.equal(count([-1, 2, 3, 2]), 1);
   assert.equal(count([-1, 9]), 0);
+});
+
+test("PhyCore.countCycles：前后端共用的环扫描（含 members / ring）", () => {
+  const core = (globalThis as unknown as { PhyCore: { countCycles<T>(n: readonly T[], p: (x: T) => T | null): { count: number; ring: Map<T, number>; members: T[] } } }).PhyCore;
+  assert.ok(core, "core.js 应挂到 globalThis.PhyCore");
+
+  // 节点用字符串对象身份：2↔3 成环，4 汇入该环，0 是根
+  const nodes = ["r", "a", "b", "c", "tail"];
+  const parent = new Map<string, string | null>([
+    ["r", null], ["a", "r"], ["b", "c"], ["c", "b"], ["tail", "b"],
+  ]);
+  const scan = core.countCycles(nodes, (n) => parent.get(n) ?? null);
+  assert.equal(scan.count, 1);
+  assert.deepEqual(scan.members.sort(), ["b", "c"]);
+  assert.ok(scan.ring.get("b")! >= 0);
+  assert.ok(scan.ring.get("c")! >= 0);
+  assert.equal(scan.ring.get("tail")!, scan.ring.get("b")!, "汇入环的尾巴归属同一环编号");
+  assert.equal(scan.ring.get("r")!, -1, "无环路径标 -1");
+
+  const tree = core.countCycles(["r", "a", "b"], (n) => (n === "r" ? null : "r"));
+  assert.equal(tree.count, 0);
+  assert.deepEqual(tree.members, []);
+
+  // 越界父引用按断链处理，不抛错
+  const broken = core.countCycles(["r", "x"], (n) => (n === "r" ? null : "ghost"));
+  assert.equal(broken.count, 0);
 });
 
 test("bankersRound：银行家舍入锁定产物口径", () => {
