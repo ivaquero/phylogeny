@@ -1,0 +1,9 @@
+{
+  "ignorePatterns": [
+    "**/*.js",
+    "node_modules/**"
+  ],
+  "rules": {
+    "triple-slash-reference": "off"
+  }
+}

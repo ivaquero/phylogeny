@@ -8,8 +8,20 @@ __pycache__/
 *.py[cod]
 .venv/
 
+# Node 工具链（pnpm + typescript / @types/node 仅 devDependency）
+node_modules/
+
 # 本地工具与缓存 ###
 .workbuddy/
 .rumdl_cache/
 
-# 说明：data/ 下的 js 是提交产物，*.xlsx 是源数据，都必须入库，不要忽略。
+# TS 编译产物：不入库，clone 后先 `pnpm install && pnpm build` 生成（README 已说明）。
+data/schema.js
+src/app.js
+tools/generate_data.js
+tools/test_generate_data.js
+tools/xlsx.js
+
+# 说明：data/ 下其余 js（8 份树数据 + manifest.js）是生成器从 xlsx 产出的数据产物，
+# 与 *.xlsx 一样必须入库、供浏览器按需懒加载；它们不是 TS 编译产物，不受上面规则忽略。
+# lint 通过 .oxlintrc.json 排除编译产物，仅检查 TS 源码。
