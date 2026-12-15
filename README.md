@@ -71,7 +71,7 @@ flowchart LR
 
 ## 数据契约
 
-契约的唯一真源是 `data/schema.ts`（编译为 `data/schema.js`）；`manifest.js` 里的 `schema` 是生成器复制的副本，页面加载时会校验两者一致，不一致直接报错，不会静默错乱。生成器与页面都读编译产物 `data/schema.js`（经典脚本，对象字面量可按 JSON 解析），两边从未各自维护字段清单。`schema.js` 必须保持为经典脚本（不含运行时 `import`/`export`/`require`），否则浏览器直接加载即崩；生成器读取时会拦截这类改动。
+契约的唯一真源是 `data/schema.ts`（编译为 `data/schema.js`）；`manifest.js` 里的 `schema` 是生成器复制的副本，页面加载时会校验两者一致（`schema.js` 缺失，或 `nodeFields`/`requiredFields`/`optionalFields` 任一不一致，都直接报错），不会静默错乱。生成器与页面都读编译产物 `data/schema.js`（经典脚本，对象字面量可按 JSON 解析），两边从未各自维护字段清单。`schema.js` 必须保持为经典脚本（不含运行时 `import`/`export`/`require`），否则浏览器直接加载即崩；生成器读取时会拦截这类改动。
 
 | 下标 | 字段 | 含义 |
 |---:|---|---|

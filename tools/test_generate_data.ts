@@ -12,7 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import * as zlib from "node:zlib";
-import { readSheet, readSharedStrings } from "./xlsx";
+import { decodeXmlEntities, readSheet, readSharedStrings } from "./xlsx";
 import {
   bankersRound,
   buildRow,
@@ -467,6 +467,11 @@ test("PhyCore.isHexColor：只接受 6/8 位 hex", () => {
   }
 });
 
+test("decodeXmlEntities：越界码点被忽略而不是抛 RangeError", () => {
+  assert.equal(decodeXmlEntities("&#x110000;"), "");
+  assert.equal(decodeXmlEntities("&#x42;&#65;"), "BA");
+});
+
 test("buildTree：合法树与逐项显式校验", () => {
   const [payload, entry] = build(treeSheets(SIMPLE_NODES, SIMPLE_RELATIONS, SIMPLE_LAYOUT));
   assert.deepEqual(payload.n, [
@@ -476,6 +481,16 @@ test("buildTree：合法树与逐项显式校验", () => {
   assert.equal(entry.stats["nodes"], 2);
   assert.equal(entry.root, "n1");
   validate("k", payload, entry, REAL_SCHEMA);
+});
+
+test("validate：非法 parentIndex 给出结构化报错，不抛 TypeError", () => {
+  const [payload, entry] = build(treeSheets(SIMPLE_NODES, SIMPLE_RELATIONS, SIMPLE_LAYOUT));
+  const outOfRange = { n: payload.n.map((r) => r.slice()), i: payload.i };
+  outOfRange.n[1][3] = 99;
+  throwsWith(() => validate("k", outOfRange, entry, REAL_SCHEMA), "parentIndex=99 越界");
+  const wrongType = { n: payload.n.map((r) => r.slice()), i: payload.i };
+  wrongType.n[1][3] = "oops";
+  throwsWith(() => validate("k", wrongType, entry, REAL_SCHEMA), "parentIndex=oops 越界");
 });
 
 test("buildTree：重复 id / 多父 / 缺表 / 非法颜色等显式报错", () => {

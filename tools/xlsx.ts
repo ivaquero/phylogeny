@@ -29,7 +29,9 @@ export function decodeXmlEntities(text: string): string {
         const point = code.startsWith("#x")
           ? Number.parseInt(code.slice(2), 16)
           : Number.parseInt(code.slice(1), 10);
-        return Number.isFinite(point) ? String.fromCodePoint(point) : "";
+        return Number.isFinite(point) && point >= 0 && point <= 0x10ffff
+          ? String.fromCodePoint(point)
+          : "";
       }
     }
   });
@@ -95,7 +97,6 @@ function findEocd(buf: Buffer): number {
 
 export interface ZipEntries {
   get(name: string): Buffer | undefined;
-  names(): string[];
 }
 
 /** 解析 ZIP 中央目录并解压各条目；stored(0) 与 deflate(8) 都支持。 */
@@ -139,7 +140,6 @@ export function readZipEntries(buf: Buffer): ZipEntries {
 
   return {
     get: (name: string) => map.get(name),
-    names: () => [...map.keys()],
   };
 }
 

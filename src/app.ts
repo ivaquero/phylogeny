@@ -13,7 +13,6 @@ interface Layout {
   vis: TreeNode[];
   links: Array<[TreeNode, TreeNode]>;
   bounds: { minX: number; maxX: number; minY: number; maxY: number };
-  view: string;
 }
 
 interface ThemeTokens {
@@ -135,24 +134,41 @@ interface AppState {
       // 数据契约：唯一真源是 data/schema.js（手写），manifest.js 里的副本必须与之一致。
       // parentIndex 是父节点在 n 数组中的下标，-1 表示根；optionalFields 里的列可缺省，
       // 且必须位于字段表末尾，缺省时按尾部省略处理。
-      const SCHEMA = window.TREE_SCHEMA || null;
-      const DECLARED = SCHEMA || (MANIFEST && MANIFEST.schema) || null;
-      const NODE_FIELDS = (DECLARED && DECLARED.nodeFields) || [];
-      const OPTIONAL_FIELDS = (DECLARED && DECLARED.optionalFields) || [];
+      const RAW_SCHEMA = window.TREE_SCHEMA || null;
+      if (!RAW_SCHEMA) {
+        // schema.js 是编译产物，缺失时不能退回 manifest 副本静默继续：
+        // 那样「唯一真源」与一致性校验都会被绕过，且没有任何告警。
+        els.genAt.textContent = "缺少数据契约";
+        els.statusText.textContent = "契约未加载";
+        els.empty.hidden = false;
+        els.emptyText.textContent = "没有找到 window.TREE_SCHEMA。data/schema.js 是数据契约的唯一真源，请先在仓库根目录运行 pnpm build 生成（见 README.md）。";
+        window.PHY_ERROR = "缺少 data/schema.js";
+        return;
+      }
+      const SCHEMA = RAW_SCHEMA;
+      const NODE_FIELDS = SCHEMA.nodeFields || [];
+      const OPTIONAL_FIELDS = SCHEMA.optionalFields || [];
       // 渲染所需的必需字段由契约声明；契约未声明时退化为“非可选字段”。
-      const REQUIRED_FIELDS = (DECLARED && DECLARED.requiredFields) ||
+      const REQUIRED_FIELDS = SCHEMA.requiredFields ||
         NODE_FIELDS.filter(function (k) { return OPTIONAL_FIELDS.indexOf(k) < 0; });
       const REQUIRED_NODE_FIELDS = REQUIRED_FIELDS.length;
-      const SUPPORTED_VERSION = (DECLARED && DECLARED.version) || (MANIFEST && MANIFEST.version);
+      const SUPPORTED_VERSION = SCHEMA.version || (MANIFEST && MANIFEST.version);
       const F: Record<string, number> = {};
       NODE_FIELDS.forEach(function (key, i) { F[key] = i; });
+
+      function sameFields(a: string[] | undefined, b: string[] | undefined): boolean {
+        return (a || []).join("|") === (b || []).join("|");
+      }
 
       function contractError(manifest: Manifest): string | null {
         if (manifest.version !== SUPPORTED_VERSION) {
           return "manifest 版本 " + manifest.version + " 不受支持（契约为 v" + SUPPORTED_VERSION + "）";
         }
-        if (SCHEMA && manifest.schema && manifest.schema.nodeFields &&
-            manifest.schema.nodeFields.join("|") !== SCHEMA.nodeFields.join("|")) {
+        const copy = manifest.schema;
+        if (!copy ||
+            !sameFields(copy.nodeFields, SCHEMA.nodeFields) ||
+            !sameFields(copy.requiredFields, REQUIRED_FIELDS) ||
+            !sameFields(copy.optionalFields, OPTIONAL_FIELDS)) {
           return "data/schema.js 与 data/manifest.js 的字段契约不一致";
         }
         const missing = REQUIRED_FIELDS.filter(function (k) {
@@ -451,7 +467,7 @@ interface AppState {
           minY = Math.min(minY, p.y);
           maxY = Math.max(maxY, p.y);
         });
-        return { vis: vis, links: links, bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY }, view: "tidy" };
+        return { vis: vis, links: links, bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY } };
       }
 
       function layoutCoords(tree: TreeEntry): Layout {
@@ -473,11 +489,13 @@ interface AppState {
         tree.nodes.forEach(function (n) {
           if (n._parent) links.push([n._parent, n]);
         });
-        return { vis: vis, links: links, bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY }, view: "coord" };
+        return { vis: vis, links: links, bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY } };
       }
 
       function layout(): Layout | null {
-        const tree = fam()!;
+        // 数据文件还在懒加载时没有可布局的树：保持空布局，不抛错，等载入完成后重排。
+        const tree = fam();
+        if (!tree) return null;
         state.layout = state.coord ? layoutCoords(tree) : layoutTidy(tree);
         measureLabels(state.layout.vis);
         return state.layout;
@@ -734,10 +752,10 @@ interface AppState {
         draw();
       }
 
-      function selectNode(n: TreeNode | null, opts?: { focus?: boolean; noCenter?: boolean }): void {
+      function selectNode(n: TreeNode | null): void {
         state.selected = n;
         renderInspector(n);
-        if (n && (!opts || !opts.noCenter)) centerNode(n);
+        if (n) centerNode(n);
         draw();
         if (NARROW() && n) openInspector(true);
       }

@@ -365,7 +365,7 @@ export function buildTree(
   let rootName = "";
   nodeRows.forEach((row, i) => {
     const nid = cell(row, nodeCols, src["node"]["id"]);
-    const pid = parentOfMap(parentId, nid);
+    const pid = parentId.get(nid);
     let parentIndex: number;
     if (pid === undefined) {
       parentIndex = -1;
@@ -465,7 +465,11 @@ export function validate(key: string, payload: Payload, entry: Entry, schema: Sc
   const children: number[][] = rows.map(() => []);
   rows.forEach((row, i) => {
     const pi = row[idx["parentIndex"]];
-    if (pi !== -1) children[pi as number].push(i);
+    // 越界/非法的 parentIndex 已在上面记入 problems；这里跳过，避免对 undefined 调用 push
+    // 抛 TypeError 掩盖结构化报错。
+    if (typeof pi === "number" && Number.isInteger(pi) && pi >= 0 && pi < rows.length) {
+      children[pi].push(i);
+    }
   });
   const rootIndex = rows.findIndex((row) => row[idx["parentIndex"]] === -1);
   let depth = 0;
@@ -564,10 +568,6 @@ export function existingGeneratedAt(): string | null {
 // ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
-
-function parentOfMap(map: Map<string, string>, key: string): string | undefined {
-  return map.get(key);
-}
 
 function nowStamp(): string {
   const d = new Date();
