@@ -13,7 +13,7 @@ interface CycleScan<T> {
   count: number;
   /** 节点 → 环编号；-1 表示不在环上（包括汇入环的尾巴） */
   ring: Map<T, number>;
-  /** 真正处于环上的节点（不含尾巴），供页面标记 _cycle */
+  /** 真正处于环上的节点（不含尾巴） */
   members: T[];
 }
 

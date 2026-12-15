@@ -11,9 +11,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { writeZipBytes, readSheet, readSharedStrings } from "./xlsx";
+import * as zlib from "node:zlib";
+import { readSheet, readSharedStrings } from "./xlsx";
 import {
-  HEX_COLOR,
   bankersRound,
   buildRow,
   buildTree,
@@ -39,6 +39,60 @@ const REAL_SCHEMA = readSchema(path.join(ROOT, "data", "schema.js"));
 
 const NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+// ZIP 签名与 tools/xlsx.ts 读取端一致；写入仅测试合成 xlsx 需要。
+const LOCAL_SIG = 0x04034b50;
+const CENTRAL_SIG = 0x02014b50;
+const EOCD_SIG = 0x06054b50;
+
+/** 写出一个最小 ZIP：本地头 + deflate 数据 + 中央目录 + EOCD。 */
+function writeZipBytes(files: ReadonlyArray<readonly [string, string]>): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+
+  for (const [name, text] of files) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const data = zlib.deflateRawSync(Buffer.from(text, "utf8"));
+    const crc = zlib.crc32(data);
+
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(LOCAL_SIG, 0);
+    local.writeUInt16LE(20, 4);        // 解压所需版本
+    local.writeUInt16LE(0, 6);         // 标志位
+    local.writeUInt16LE(8, 8);         // deflate
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(Buffer.byteLength(text, "utf8"), 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    locals.push(local, nameBuf, data);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(CENTRAL_SIG, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(Buffer.byteLength(text, "utf8"), 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, nameBuf);
+
+    offset += local.length + nameBuf.length + data.length;
+  }
+
+  const centralSize = centrals.reduce((n, b) => n + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(EOCD_SIG, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...locals, ...centrals, eocd]);
+}
 
 function colLetter(index: number): string {
   let n = index + 1;
@@ -405,11 +459,11 @@ test("bankersRound：银行家舍入锁定产物口径", () => {
   assert.equal(bankersRound(2.6), 3);
 });
 
-test("HEX_COLOR：只接受 6/8 位 hex", () => {
-  assert.ok(HEX_COLOR.test("#a1b2c3"));
-  assert.ok(HEX_COLOR.test("#A1B2C3D4"));
+test("PhyCore.isHexColor：只接受 6/8 位 hex", () => {
+  assert.ok(PhyCore.isHexColor("#a1b2c3"));
+  assert.ok(PhyCore.isHexColor("#A1B2C3D4"));
   for (const bad of ["", "a1b2c3", "#abc", "#gghhii", "red", "#a1b2c3d4e5"]) {
-    assert.equal(HEX_COLOR.test(bad), false, bad);
+    assert.equal(PhyCore.isHexColor(bad), false, bad);
   }
 });
 

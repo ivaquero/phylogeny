@@ -9,9 +9,6 @@
  * 生成器也使用同一份实现——不要再在这里或 tools/ 里复制算法。
  */
 
-/** DOM 元素在浏览器端统一按 any 处理：不同元素的属性差异较大，强类型收益有限。 */
-type AnyEl = any;
-
 interface Layout {
   vis: TreeNode[];
   links: Array<[TreeNode, TreeNode]>;
@@ -44,10 +41,11 @@ interface AppState {
 (function () {
       "use strict";
 
-      function byId(id: string): AnyEl {
+      /** 按 id 取元素并声明具体元素类型；页面结构缺元素时立即报错而不是静默空引用。 */
+      function byId<T extends HTMLElement = HTMLElement>(id: string): T {
         const e = document.getElementById(id);
         if (!e) throw new Error("缺少页面元素 #" + id);
-        return e;
+        return e as T;
       }
 
       const MANIFEST = window.TREE_MANIFEST || null;
@@ -58,8 +56,7 @@ interface AppState {
       };
       if (hasData) {
         DATA.trees = MANIFEST!.trees.map(function (m) {
-          let t = {} as TreeEntry;
-          for (const k in m) { if (Object.prototype.hasOwnProperty.call(m, k)) (t as unknown as Record<string, unknown>)[k] = (m as unknown as Record<string, unknown>)[k]; }
+          const t = Object.assign({} as TreeEntry, m);
           t._ready = false;
           t._loading = false;
           t._cbs = [];
@@ -75,12 +72,12 @@ interface AppState {
         statusText: byId("statusText"),
         fileCount: byId("fileCount"),
         fileList: byId("fileList"),
-        q: byId("q"),
+        q: byId<HTMLInputElement>("q"),
         searchMeta: byId("searchMeta"),
         results: byId("results"),
         treeName: byId("treeName"),
         treeMeta: byId("treeMeta"),
-        canvas: byId("treeCanvas"),
+        canvas: byId<HTMLCanvasElement>("treeCanvas"),
         wrap: byId("canvasWrap"),
         empty: byId("emptyState"),
         emptyText: byId("emptyText"),
@@ -93,16 +90,21 @@ interface AppState {
         notes: byId("notes"),
         insp: byId("inspector"),
         inspBody: byId("inspBody"),
-        inspClose: byId("inspClose"),
+        inspClose: byId<HTMLButtonElement>("inspClose"),
         scrim: byId("scrim"),
-        btnExpand: byId("btnExpand"),
-        btnAll: byId("btnAll"),
-        btnCollapse: byId("btnCollapse"),
-        btnCoord: byId("btnCoord"),
-        btnFit: byId("btnFit")
+        btnExpand: byId<HTMLButtonElement>("btnExpand"),
+        btnAll: byId<HTMLButtonElement>("btnAll"),
+        btnCollapse: byId<HTMLButtonElement>("btnCollapse"),
+        btnCoord: byId<HTMLButtonElement>("btnCoord"),
+        btnFit: byId<HTMLButtonElement>("btnFit")
       };
 
-      const ctx = els.canvas.getContext("2d");
+      function context2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+        const c = canvas.getContext("2d");
+        if (!c) throw new Error("无法获取 Canvas 2D 上下文");
+        return c;
+      }
+      const ctx = context2d(els.canvas);
       const state: AppState = {
         idx: 0,
         collapsed: new Set<string>(),
@@ -297,7 +299,7 @@ interface AppState {
             reason: name ? "" : "源图为空白主题，没有文字",
             depth: -1, children: 0,
             _kids: [], _parent: null, _label: null, _labelW: 0, _badge: null,
-            _cycle: false, _broken: false, _px: 0, _py: 0
+            _px: 0, _py: 0
           };
         });
         const map = new Map<string, TreeNode>();
@@ -305,20 +307,17 @@ interface AppState {
         nodes.forEach(function (n, i) {
           const pi = rows[i][F.parentIndex];
           if (pi === -1) return;                       // 契约里 -1 即根
+          // 父下标越界或类型非法时不挂父节点：该行自然成为根，由下方根数检查报错。
           if (typeof pi === "number" && pi >= 0 && pi < nodes.length) {
             n._parent = nodes[pi];
             n._parent._kids.push(n);
-          } else {
-            n._broken = true;                          // 父下标越界或类型非法
           }
         });
         nodes.forEach(function (n) {
           n._kids.sort(function (a, b) { return (a.y - b.y) || a.name.localeCompare(b.name); });
         });
         const roots = nodes.filter(function (n) { return !n._parent; });
-        const scan = PhyCore.countCycles(nodes, function (n) { return n._parent; });
-        scan.members.forEach(function (n) { n._cycle = true; });
-        const cycles = scan.count;
+        const cycles = PhyCore.countCycles(nodes, function (n) { return n._parent; }).count;
         // 迭代遍历：不用递归，成环或断链都不会栈溢出
         const stack: Array<[TreeNode, number]> = roots.map(function (r) { return [r, 0]; });
         while (stack.length) {
@@ -336,12 +335,6 @@ interface AppState {
         tree.nodes = nodes;
         tree._map = map;
         tree._roots = roots;
-        tree._structure = {
-          roots: roots.length,
-          cycles: cycles,
-          unreachable: unreachable.length,
-          broken: nodes.filter(function (n) { return n._broken; }).length
-        };
         if (!roots.length) return "没有根节点：父子关系可能成环";
         if (roots.length > 1) return "存在 " + roots.length + " 个根节点：父子关系可能断链";
         if (cycles) return "父子关系存在 " + cycles + " 个环";
@@ -803,16 +796,15 @@ interface AppState {
 
         const btns = els.inspBody.querySelectorAll("[data-goto]");
         for (let i = 0; i < btns.length; i++) {
-          btns[i].addEventListener("click", function (this: HTMLElement) {
+          btns[i].addEventListener("click", function (this: Element) {
             const id = this.getAttribute("data-goto");
-            let t = fam();
-            if (!t) return;
-            const target = id ? t._map.get(id) : undefined;
+            const t = fam();
+            if (!t || !id) return;
+            const target = t._map.get(id);
             if (!target) return;
             expandTo(target);
             layout();
-            const p = id ? t._map.get(id) : undefined;
-            selectNode(p ?? null);
+            selectNode(target);
           });
         }
       }
@@ -1187,7 +1179,7 @@ interface AppState {
 
       els.canvas.addEventListener("pointercancel", endDrag);
 
-      els.canvas.addEventListener("dblclick", function (ev: PointerEvent) {
+      els.canvas.addEventListener("dblclick", function (ev: MouseEvent) {
         let pt = worldPoint(ev);
         const hit = pick(pt);
         if (!hit) return;
@@ -1243,7 +1235,7 @@ interface AppState {
       if (THEME_MISSING) {
         // theme.css 缺失：页面用中性灰阶继续显示，但配色与设计稿不一致，需要明确告知。
         els.statusText.textContent = "缺少 theme.css，已灰阶降级";
-        els.statusText.parentElement.classList.add("warn");
+        els.statusText.parentElement?.classList.add("warn");
         els.empty.hidden = false;
         els.emptyText.textContent =
           "没有找到 theme.css，页面已用中性灰阶继续显示，但配色与设计稿不一致。" +

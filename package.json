@@ -11,8 +11,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.web.json",
     "gen": "pnpm build && node tools/generate_data.js",
-    "check": "pnpm build && node tools/generate_data.js --check",
-    "test": "pnpm build && node --test tools/test_generate_data.js",
+    "check": "pnpm build && pnpm run check:data",
+    "check:data": "node tools/generate_data.js --check",
+    "test": "pnpm build && pnpm run test:unit",
+    "test:unit": "node --test tools/test_generate_data.js",
     "lint": "oxlint ."
   },
   "devDependencies": {

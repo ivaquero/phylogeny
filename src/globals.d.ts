@@ -41,7 +41,6 @@ interface TreeEntry extends TreeEntryBase {
   nodes: TreeNode[];
   _map: Map<string, TreeNode>;
   _roots: TreeNode[];
-  _structure?: { roots: number; cycles: number; unreachable: number; broken: number };
   _verify?: VerifyResult | null;
 }
 
@@ -70,8 +69,6 @@ interface TreeNode {
   _label: string | null;
   _labelW: number;
   _badge: { x: number; y: number; w: number; h: number } | null;
-  _cycle: boolean;
-  _broken: boolean;
   _pd?: number;
   /** 布局阶段赋值；创建节点时初始化为 0，未布局前不参与绘制。 */
   _px: number;

@@ -1,5 +1,5 @@
 /**
- * 零依赖 xlsx 读写层（仅用 Node 标准库）。
+ * 零依赖 xlsx 读取层（仅用 Node 标准库）。
  *
  * 与 Python 版 generate_data.py 的语义对齐：
  *   - xlsx 的单元格位置由 <c r="C5"> 决定，不由 <c> 出现顺序决定；
@@ -141,59 +141,6 @@ export function readZipEntries(buf: Buffer): ZipEntries {
     get: (name: string) => map.get(name),
     names: () => [...map.keys()],
   };
-}
-
-// ---------------------------------------------------------------------------
-// ZIP 写入（仅供测试合成最小 xlsx 使用）
-// ---------------------------------------------------------------------------
-
-/** 写出一个最小 ZIP：本地头 + deflate 数据 + 中央目录 + EOCD。 */
-export function writeZipBytes(files: ReadonlyArray<readonly [string, string]>): Buffer {
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
-  let offset = 0;
-
-  for (const [name, text] of files) {
-    const nameBuf = Buffer.from(name, "utf8");
-    const data = zlib.deflateRawSync(Buffer.from(text, "utf8"));
-    const crc = zlib.crc32(data);
-
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(LOCAL_SIG, 0);
-    local.writeUInt16LE(20, 4);        // 解压所需版本
-    local.writeUInt16LE(0, 6);         // 标志位
-    local.writeUInt16LE(8, 8);         // deflate
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(data.length, 18);
-    local.writeUInt32LE(Buffer.byteLength(text, "utf8"), 22);
-    local.writeUInt16LE(nameBuf.length, 26);
-    local.writeUInt16LE(0, 28);
-    locals.push(local, nameBuf, data);
-
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(CENTRAL_SIG, 0);
-    central.writeUInt16LE(20, 4);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(8, 10);
-    central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(data.length, 20);
-    central.writeUInt32LE(Buffer.byteLength(text, "utf8"), 24);
-    central.writeUInt16LE(nameBuf.length, 28);
-    central.writeUInt32LE(offset, 42);
-    centrals.push(central, nameBuf);
-
-    offset += local.length + nameBuf.length + data.length;
-  }
-
-  const centralSize = centrals.reduce((n, b) => n + b.length, 0);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(EOCD_SIG, 0);
-  eocd.writeUInt16LE(files.length, 8);
-  eocd.writeUInt16LE(files.length, 10);
-  eocd.writeUInt32LE(centralSize, 12);
-  eocd.writeUInt32LE(offset, 16);
-
-  return Buffer.concat([...locals, ...centrals, eocd]);
 }
 
 // ---------------------------------------------------------------------------

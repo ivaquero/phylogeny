@@ -28,9 +28,6 @@ export const DATA_DIR = path.join(ROOT, "data");
 export const SCHEMA_PATH = path.join(DATA_DIR, "schema.js");
 const SHEETS = new Set(["diagram", "node", "relation", "layout"]);
 
-/** 契约规定 fill 是 6/8 位 hex 颜色；规则来自 src/core.ts，与页面同口径。 */
-export const HEX_COLOR = { test: (value: unknown): boolean => PhyCore.isHexColor(value) };
-
 /** 顺序即界面中的文件顺序；不要用字母序替代。 */
 export const SOURCES: ReadonlyArray<readonly [string, string, string]> = [
   ["amorphea", "Amorphea", "Amorphea.xlsx"],
@@ -154,7 +151,7 @@ export function readSchema(filePath: string): Schema {
   if (/^\s*(?:import\s|export\s|require\s*\(|module\.exports|exports\.)/m.test(text)) {
     throw new Error(`${filePath} 必须保持为经典脚本（不含 import/export/require）`);
   }
-  // 容错：也接受编译产物 schema.js（有 "use strict" 前缀与 /// 引用注释）。
+  // 编译产物 schema.js 头部带 "use strict"; 前缀，去掉后再按对象字面量解析。
   text = text.replace(/^\s*"use strict";\s*/, "");
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -389,7 +386,8 @@ export function buildTree(
     }
     const where = `${path.basename(xlsx)} 的节点 ${nid}`;
     const fill = cell(row, nodeCols, src["node"]["fill"]);
-    if (fill && !HEX_COLOR.test(fill)) {
+    // 契约规定 fill 是 6/8 位 hex 颜色；规则来自 src/core.ts，与页面同口径。
+    if (fill && !PhyCore.isHexColor(fill)) {
       throw new Error(`${where} 的 fill='${fill}' 不是 6/8 位 hex 颜色`);
     }
     const values: Record<string, Cell> = {

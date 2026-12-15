@@ -4,7 +4,7 @@
 
 ## 环境
 
-- Node.js ≥ 22.2（用到 `zlib.crc32`）、pnpm ≥ 12（本仓库锁定 `pnpm@12.29.0`）；约束见 `package.json` 的 `engines`
+- Node.js ≥ 22.2（测试合成 xlsx 用到 `zlib.crc32`）、pnpm ≥ 12（本仓库锁定 `pnpm@12.29.0`）；约束见 `package.json` 的 `engines`
 - `typescript`、`@types/node`、`oxlint` 均为 devDependency，随 `pnpm install` 一起安装
 
 ```bash
@@ -17,7 +17,7 @@ pnpm build     # 编译全部 TS：tools/、data/schema.ts、src/core.ts、src/a
 - `*.xlsx` — 源数据，每份含 4 张表：`diagram`（统计）、`node`、`relation`、`layout`
 - `data/schema.ts` — **手写的契约真源**：版本、字段名与顺序、必需/可选列、Excel 表头映射（编译为 `data/schema.js`）
 - `tools/generate_data.ts` — 导出脚本，仅用 Node 标准库（手写 ZIP/XML 读层）
-- `tools/xlsx.ts` — 零依赖 xlsx 读写层（ZIP 中央目录 + 极简 XML 解析）
+- `tools/xlsx.ts` — 零依赖 xlsx 读取层（ZIP 中央目录 + 极简 XML 解析）
 - `tools/test_generate_data.ts` — 最小测试集（node:test）
 - `src/core.ts` — **前后端共用的纯逻辑**（环计数、颜色校验；编译为 `src/core.js`，两端都挂 `PhyCore`）
 - `src/app.ts` — 浏览器端逻辑（编译为 `src/app.js`，由 `trees.html` 外链加载）
@@ -80,7 +80,7 @@ flowchart LR
 | 2 | `other` | 附注 |
 | 3 | `parentIndex` | 父节点在 `n` 中的下标；`-1` 表示根 |
 | 4–7 | `x` / `y` / `w` / `h` | 坐标与尺寸，取整后写入 |
-| 8 | `fill` | 可选列，8 位 hex 颜色 |
+| 8 | `fill` | 可选列，6/8 位 hex 颜色 |
 
 `schema.ts` 的四个字段：
 
@@ -103,9 +103,9 @@ flowchart LR
 `theme.css` 是颜色、字体、阴影的唯一来源，是纯声明文件，不含任何选择器规则。
 
 - 页面样式用 `var(--token)` 引用；
-- 画布绘制由 `trees.html` 的 `readTheme()` 读取同一批变量，`--canvas-*` 一组专供 Canvas 使用。
+- 画布绘制由 `src/app.ts` 的 `readTheme()` 读取同一批变量，`--canvas-*` 一组专供 Canvas 使用。
 
-改动配色只需编辑 `theme.css`，不必触碰 `trees.html`。
+改动配色只需编辑 `theme.css`，不必触碰 `src/app.ts` 或 `trees.html`。
 
 降级契约：本文件缺失即进入降级态，页面用**中性灰阶**继续工作并在状态栏告警。灰阶刻意不复制 `theme.css` 的设计色——复制会造出「改了主题、兜底色却悄悄留在旧值」的第二真源；灰阶则明确表达「这是降级态，不是设计稿」。
 

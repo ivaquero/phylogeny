@@ -24,10 +24,10 @@ jobs:
         run: pnpm build
 
       - name: Verify generated data
-        run: pnpm check
+        run: pnpm check:data
 
       - name: Test
-        run: pnpm test
+        run: pnpm test:unit
 
       - name: Lint
         run: pnpm lint
